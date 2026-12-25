@@ -4,6 +4,7 @@ from typing import Any, Dict, Mapping
 
 import pytest
 from jsonschema import Draft202012Validator
+from opentelemetry.sdk import trace as trace_sdk
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 from opentelemetry.trace import SpanKind, TracerProvider
 
@@ -1141,3 +1142,120 @@ def test_genai_semconv_only_keeps_user_defined_genai_attributes(
     attributes = dict(in_memory_span_exporter.get_finished_spans()[0].attributes or {})
     assert attributes[GenAIAttributes.GEN_AI_REQUEST_MODEL] == "custom-model"
     assert SpanAttributes.LLM_MODEL_NAME not in attributes
+
+
+@pytest.mark.parametrize(
+    ("openinference_span_kind", "attributes", "expected_name"),
+    [
+        (
+            "llm",
+            {
+                SpanAttributes.LLM_MODEL_NAME: "gpt-4o",
+                f"{SpanAttributes.LLM_INPUT_MESSAGES}.0.message.role": "user",
+            },
+            "chat gpt-4o",
+        ),
+        (
+            "llm",
+            {
+                SpanAttributes.LLM_MODEL_NAME: "gpt-4o",
+                f"{SpanAttributes.LLM_OUTPUT_MESSAGES}.0.message.role": "assistant",
+            },
+            "chat gpt-4o",
+        ),
+        (
+            "llm",
+            {
+                SpanAttributes.LLM_MODEL_NAME: "babbage-002",
+                f"{SpanAttributes.LLM_PROMPTS}.0.prompt.text": "hello",
+            },
+            "text_completion babbage-002",
+        ),
+        ("embedding", {SpanAttributes.EMBEDDING_MODEL_NAME: "ada"}, "embeddings ada"),
+        ("tool", {SpanAttributes.TOOL_NAME: "get_weather"}, "execute_tool get_weather"),
+        ("agent", {SpanAttributes.AGENT_NAME: "planner"}, "invoke_agent planner"),
+        ("retriever", {}, "retrieval"),
+        # Not a chat as far as the span shows, e.g. an image, audio or moderation request.
+        ("llm", {SpanAttributes.LLM_MODEL_NAME: "gpt-image-1"}, "original"),
+        # The model, tool or agent isn't recorded.
+        ("llm", {f"{SpanAttributes.LLM_INPUT_MESSAGES}.0.message.role": "user"}, "original"),
+        ("tool", {}, "original"),
+        ("agent", {}, "original"),
+        # No GenAI operation, or one without a known name format.
+        ("chain", {}, "original"),
+        ("reranker", {RerankerAttributes.RERANKER_MODEL_NAME: "rerank-v3.5"}, "original"),
+        ("agent", {GenAIAttributes.GEN_AI_OPERATION_NAME: _GENAI_PLAN_OPERATION}, "original"),
+    ],
+)
+def test_genai_semconv_only_names_instrumentor_spans_after_the_operation(
+    openinference_span_kind: Any,
+    attributes: Dict[str, Any],
+    expected_name: str,
+    tracer_provider: TracerProvider,
+    in_memory_span_exporter: InMemorySpanExporter,
+) -> None:
+    for scope, config in (
+        ("openinference.instrumentation.openai", TraceConfig(genai_semconv_only=True)),
+        ("my_app", TraceConfig(genai_semconv_only=True)),
+        ("openinference.instrumentation.openai", TraceConfig(enable_genai_semconv=True)),
+        ("openinference.instrumentation.openai", TraceConfig()),
+    ):
+        with OITracer(tracer_provider.get_tracer(scope), config).start_as_current_span(
+            "original", openinference_span_kind=openinference_span_kind
+        ) as span:
+            span.set_attributes(attributes)
+
+    names = [span.name for span in in_memory_span_exporter.get_finished_spans()]
+    assert names == [expected_name, "original", "original", "original"]
+
+
+def test_genai_semconv_only_names_a_chat_the_same_when_its_messages_are_hidden(
+    tracer_provider: TracerProvider,
+    in_memory_span_exporter: InMemorySpanExporter,
+) -> None:
+    tracer = OITracer(
+        tracer_provider.get_tracer("openinference.instrumentation.openai"),
+        TraceConfig(genai_semconv_only=True, hide_inputs=True, hide_outputs=True),
+    )
+
+    tracer.start_span(
+        "ChatCompletion",
+        openinference_span_kind="llm",
+        attributes=get_llm_attributes(
+            model_name="gpt-4o",
+            input_messages=[{"role": "user", "content": "hello"}],
+            output_messages=[{"role": "assistant", "content": "hi"}],
+        ),
+    ).end()
+
+    finished_span = in_memory_span_exporter.get_finished_spans()[0]
+    assert GenAIAttributes.GEN_AI_INPUT_MESSAGES not in (finished_span.attributes or {})
+    assert GenAIAttributes.GEN_AI_OUTPUT_MESSAGES not in (finished_span.attributes or {})
+    assert finished_span.name == "chat gpt-4o"
+
+
+def test_genai_semconv_only_keeps_a_span_name_changed_after_the_start(
+    tracer_provider: trace_sdk.TracerProvider,
+    in_memory_span_exporter: InMemorySpanExporter,
+) -> None:
+    class RenamingSpanProcessor(trace_sdk.SpanProcessor):
+        def on_start(self, span: trace_sdk.Span, parent_context: Any = None) -> None:
+            if span.name == "ChatCompletion":
+                span.update_name("renamed-by-processor")
+
+    tracer_provider.add_span_processor(RenamingSpanProcessor())
+    tracer = OITracer(
+        tracer_provider.get_tracer("openinference.instrumentation.openai"),
+        TraceConfig(genai_semconv_only=True),
+    )
+    attributes = get_llm_attributes(
+        model_name="gpt-4o", input_messages=[{"role": "user", "content": "hello"}]
+    )
+
+    tracer.start_span("ChatCompletion", openinference_span_kind="llm", attributes=attributes).end()
+    span = tracer.start_span("Completion", openinference_span_kind="llm", attributes=attributes)
+    span.update_name("renamed-by-application")
+    span.end()
+
+    names = [span.name for span in in_memory_span_exporter.get_finished_spans()]
+    assert names == ["renamed-by-processor", "renamed-by-application"]

@@ -14,7 +14,11 @@ from ._attributes import (
     get_output_attributes,
     get_tool_attributes,
 )
-from ._genai_conversion import get_genai_attributes, is_openinference_attribute
+from ._genai_conversion import (
+    get_genai_attributes,
+    get_genai_span_name,
+    is_openinference_attribute,
+)
 from ._types import OpenInferenceMimeType
 from .config import (
     TraceConfig,
@@ -39,6 +43,8 @@ _REPLAYED_ATTRIBUTES = frozenset(
         SpanAttributes.LLM_MODEL_NAME,
     )
 )
+
+_MESSAGE_ATTRIBUTES = (SpanAttributes.LLM_INPUT_MESSAGES, SpanAttributes.LLM_OUTPUT_MESSAGES)
 
 
 def _make_room(span: Span, keys: Iterable[str]) -> None:
@@ -65,10 +71,21 @@ def _make_room(span: Span, keys: Iterable[str]) -> None:
         attributes.dropped += 1
 
 
+def _is_instrumentor_span(span: Span) -> bool:
+    """Whether an OpenInference instrumentor started the span, rather than the application.
+
+    An instrumentor names its instrumentation scope after its own package.
+    """
+    scope = getattr(span, "instrumentation_scope", None)
+    return scope is not None and scope.name.startswith("openinference.instrumentation.")
+
+
 class OpenInferenceSpan(wrapt.ObjectProxy):  # type: ignore[misc,name-defined,type-arg,unused-ignore]
-    def __init__(self, wrapped: Span, config: TraceConfig) -> None:
+    def __init__(self, wrapped: Span, config: TraceConfig, name: Optional[str] = None) -> None:
         super().__init__(wrapped)
         self._self_config = config
+        self._self_start_name = name
+        self._self_has_messages = False
         self._self_important_attributes: Dict[str, AttributeValue] = {}
         self._self_replayed_attributes: Dict[str, AttributeValue] = {}
         self._self_ended = False
@@ -102,6 +119,9 @@ class OpenInferenceSpan(wrapt.ObjectProxy):  # type: ignore[misc,name-defined,ty
                 if masked_value is not None:
                     cast(Span, self.__wrapped__).set_attribute(key, masked_value)
             return
+        if self._self_config.genai_semconv_only and key.startswith(_MESSAGE_ATTRIBUTES):
+            # Noted before masking, so that hiding the messages doesn't change the span's name.
+            self._self_has_messages = True
         masked_value = self._self_config.mask(key, value)
         if masked_value is not None:
             span = cast(Span, self.__wrapped__)
@@ -138,6 +158,18 @@ class OpenInferenceSpan(wrapt.ObjectProxy):  # type: ignore[misc,name-defined,ty
                         key for key in source_attributes if is_openinference_attribute(key)
                     ]:
                         del source_attributes[key]
+                    # A name that changed since the start is one the application or a span
+                    # processor chose.
+                    if (
+                        _is_instrumentor_span(span)
+                        and getattr(span, "name", None) == self._self_start_name
+                        and (
+                            genai_name := get_genai_span_name(
+                                source_attributes, has_messages=self._self_has_messages
+                            )
+                        )
+                    ):
+                        span.update_name(genai_name)
         span.end(end_time)
 
     def set_input(

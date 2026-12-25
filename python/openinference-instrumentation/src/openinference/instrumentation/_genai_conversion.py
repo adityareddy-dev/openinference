@@ -55,6 +55,18 @@ _OPENINFERENCE_KEYS_IN_SHARED_NAMESPACES = tuple(
     key for key in _OPENINFERENCE_SPAN_ATTRIBUTE_KEYS if key.split(".", 1)[0] in _SHARED_NAMESPACES
 )
 
+# GenAI semconv names a span after its operation and this attribute, e.g. "chat gpt-4o".
+# A retrieval span is named after the operation alone.
+_SPAN_NAME_ATTRIBUTES = {
+    GenAIOperationNameValues.CHAT.value: GenAIAttributes.GEN_AI_REQUEST_MODEL,
+    GenAIOperationNameValues.CREATE_AGENT.value: GenAIAttributes.GEN_AI_AGENT_NAME,
+    GenAIOperationNameValues.EMBEDDINGS.value: GenAIAttributes.GEN_AI_REQUEST_MODEL,
+    GenAIOperationNameValues.EXECUTE_TOOL.value: GenAIAttributes.GEN_AI_TOOL_NAME,
+    GenAIOperationNameValues.GENERATE_CONTENT.value: GenAIAttributes.GEN_AI_REQUEST_MODEL,
+    GenAIOperationNameValues.INVOKE_AGENT.value: GenAIAttributes.GEN_AI_AGENT_NAME,
+    GenAIOperationNameValues.TEXT_COMPLETION.value: GenAIAttributes.GEN_AI_REQUEST_MODEL,
+}
+
 
 def is_openinference_attribute(key: str) -> bool:
     if key.split(".", 1)[0] in _OPENINFERENCE_NAMESPACES:
@@ -82,6 +94,26 @@ def get_genai_attributes(
         **get_genai_retrieval_attributes(attributes),
         **get_genai_embedding_attributes(attributes),
     }
+
+
+def get_genai_span_name(
+    genai_attributes: Mapping[str, AttributeValue], has_messages: bool
+) -> Optional[str]:
+    """Resolve the name GenAI semconv gives a span from its `gen_ai.*` attributes.
+
+    Returns None when the span's current name may be the only place that says what the span is:
+    when the model, agent or tool the new name needs isn't recorded, and for a "chat" without
+    messages. Every LLM span without prompts is recorded as "chat", and an image, audio or
+    moderation request is an LLM span too.
+    """
+    operation_name = _as_optional_str(genai_attributes.get(GenAIAttributes.GEN_AI_OPERATION_NAME))
+    if operation_name == GenAIOperationNameValues.RETRIEVAL.value:
+        return operation_name
+    if operation_name == GenAIOperationNameValues.CHAT.value and not has_messages:
+        return None
+    target_key = _SPAN_NAME_ATTRIBUTES.get(operation_name or "")
+    target = genai_attributes.get(target_key) if target_key else None
+    return f"{operation_name} {target}" if target else None
 
 
 def get_genai_base_attributes(

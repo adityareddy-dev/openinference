@@ -206,7 +206,7 @@ class OITracer(wrapt.ObjectProxy):  # type: ignore[misc,name-defined,type-arg,un
                 set_status_on_exception=set_status_on_exception,
             )
 
-        openinference_span = OpenInferenceSpan(otel_span, config=config)
+        openinference_span = OpenInferenceSpan(otel_span, config=config, name=name)
 
         # Use OpenInferenceSpan wrapper's attribute handling
         if user_attributes:

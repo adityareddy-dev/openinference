@@ -28,6 +28,12 @@ OpenInference attributes are removed, so the exported span carries `gen_ai.*` pl
 - A span started without an OpenTelemetry `SpanKind` is a `CLIENT` span if its OpenInference span kind is `LLM` or
   `EMBEDDING`, as in the GenAI conventions, and an `INTERNAL` span otherwise. A kind can't change after the span starts,
   so this only applies when the OpenInference span kind is among the attributes the span starts with.
+- When it ends, a span that an OpenInference instrumentor started takes the name the GenAI conventions give its
+  operation, e.g. `chat gpt-4o` in place of `ChatCompletion`. Samplers and `on_start` span processors still see the
+  OpenInference name. The span keeps its name if the model, agent or tool the new name needs isn't recorded, if it is an
+  `LLM` span without prompts or messages, e.g. an image or audio request, or if the name was changed after the span
+  started. A name chosen through the framework, e.g. a LangChain `run_name` on a model call, is replaced too. Spans the
+  application starts keep their names.
 - It applies to spans created through `OITracer`. Span-processor-based integrations are not affected.
 
 ## Status
