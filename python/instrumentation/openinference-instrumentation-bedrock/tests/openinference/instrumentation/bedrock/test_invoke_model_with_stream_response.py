@@ -340,6 +340,8 @@ def _assert_invoke_stream_span(span: Any, data: dict[str, Any]) -> None:
     assert attributes.pop(SpanAttributes.LLM_PROVIDER) == "aws"
     assert attributes.pop(SpanAttributes.LLM_SYSTEM) == "anthropic"
     assert attributes.pop(LLM_FINISH_REASON) == "tool_use"
+    assert attributes.pop("server.address") == "bedrock-runtime.us-east-1.amazonaws.com"
+    assert attributes.pop("server.port") == 443
     assert not attributes
 
 

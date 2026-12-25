@@ -89,7 +89,10 @@ from openinference.instrumentation.bedrock._wrappers import (
     _RetrieveAndGenerateStream,
 )
 from openinference.instrumentation.bedrock.package import _instruments
-from openinference.instrumentation.bedrock.utils import _extract_invoke_model_attributes
+from openinference.instrumentation.bedrock.utils import (
+    _extract_invoke_model_attributes,
+    _get_server_attributes,
+)
 from openinference.instrumentation.bedrock.utils.anthropic import (
     _attributes as anthropic_attributes,
 )
@@ -427,7 +430,10 @@ def _model_invocation_wrapper(tracer: Tracer) -> Callable[[InstrumentedClient], 
             if context_api.get_value(_SUPPRESS_INSTRUMENTATION_KEY):
                 return wrapped_client._unwrapped_invoke_model(*args, **kwargs)  # type: ignore
 
-            with tracer.start_as_current_span("bedrock.invoke_model") as span:
+            with tracer.start_as_current_span(
+                "bedrock.invoke_model",
+                attributes=_get_server_attributes(wrapped_client),
+            ) as span:
                 is_claude_message_api = False
                 try:
                     # kwargs["body"] is InvokeModelRequest payload (blob: str, bytes,
@@ -496,6 +502,7 @@ def _async_model_invocation_wrapper(
 
             with tracer.start_as_current_span(
                 "bedrock.invoke_model",
+                attributes=_get_server_attributes(wrapped_client),
                 end_on_exit=False,
             ) as span:
                 is_claude_message_api = False
@@ -571,7 +578,10 @@ def _model_converse_wrapper(tracer: Tracer) -> Callable[[InstrumentedClient], Ca
                 if context_api.get_value(_SUPPRESS_INSTRUMENTATION_KEY):
                     return await wrapped_client._unwrapped_converse(*args, **kwargs)  # type: ignore
 
-                with tracer.start_as_current_span("bedrock.converse") as span:
+                with tracer.start_as_current_span(
+                    "bedrock.converse",
+                    attributes=_get_server_attributes(wrapped_client),
+                ) as span:
                     try:
                         span.set_attributes(_get_converse_request_attributes(kwargs))  # type: ignore[arg-type]
                     except Exception:
@@ -593,7 +603,10 @@ def _model_converse_wrapper(tracer: Tracer) -> Callable[[InstrumentedClient], Ca
                 if context_api.get_value(_SUPPRESS_INSTRUMENTATION_KEY):
                     return wrapped_client._unwrapped_converse(*args, **kwargs)  # type: ignore
 
-                with tracer.start_as_current_span("bedrock.converse") as span:
+                with tracer.start_as_current_span(
+                    "bedrock.converse",
+                    attributes=_get_server_attributes(wrapped_client),
+                ) as span:
                     try:
                         span.set_attributes(_get_converse_request_attributes(kwargs))  # type: ignore[arg-type]
                     except Exception:

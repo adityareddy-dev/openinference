@@ -19,6 +19,8 @@ def _assert_agent_call_without_traces_span_attributes(attrs: dict[str, Any]) -> 
     assert attrs.pop("openinference.span.kind") == "AGENT"
     assert attrs.pop("output.mime_type") == "text/plain"
     assert attrs.pop("output.value") == "Sorry, I don't have enough information to answer that."
+    assert attrs.pop("server.address") == "bedrock-agent-runtime.us-east-1.amazonaws.com"
+    assert attrs.pop("server.port") == 443
     assert not attrs
 
 
@@ -368,6 +370,11 @@ def _assert_preprocessing_trace(events: list[Any], spans: Sequence[Any]) -> None
         initial_span_attributes.pop("output.value"), "The best time to visit the Taj Ma"
     )
     assert starts_with(initial_span_attributes.pop("input.value"), "What is best time to visit")
+    assert (
+        initial_span_attributes.pop("server.address")
+        == "bedrock-agent-runtime.ap-south-1.amazonaws.com"
+    )
+    assert initial_span_attributes.pop("server.port") == 443
     assert not initial_span_attributes
     orchestration_span = [s for s in spans if s.name == "orchestrationTrace"][-1]
     orchestration_attributes = dict(orchestration_span.attributes or {})
@@ -664,6 +671,11 @@ def _assert_routing_classifier_trace(events: list[Any], spans: Sequence[Any]) ->
     assert initial_span_attributes.pop("output.mime_type") == "text/plain"
     assert initial_span_attributes.pop("output.value") == "The answer is 2."
     assert initial_span_attributes.pop("input.value") == "What is 1 + 1?"
+    assert (
+        initial_span_attributes.pop("server.address")
+        == "bedrock-agent-runtime.us-east-1.amazonaws.com"
+    )
+    assert initial_span_attributes.pop("server.port") == 443
     assert not initial_span_attributes
     orchestration_span = [s for s in spans if s.name == "orchestrationTrace"][-1]
     orchestration_attributes = dict(orchestration_span.attributes or {})
@@ -691,6 +703,8 @@ def _assert_invoke_inline_agent(events: list[Any], spans: Sequence[Any]) -> None
         "The President of the United States in 2001 was George W. Bush."
     )
     assert span_attributes.pop("input.value") == "who is US President in 2001?"
+    assert span_attributes.pop("server.address") == "bedrock-agent-runtime.us-east-1.amazonaws.com"
+    assert span_attributes.pop("server.port") == 443
     assert not span_attributes
     llm_span = [s for s in spans if s.name == "LLM"][0]
     llm_attributes = dict(llm_span.attributes or {})
@@ -1528,6 +1542,8 @@ def _assert_routing_classifier_with_reasoning(events: list[Any], spans: Sequence
     assert root_attrs.pop("openinference.span.kind") == "AGENT"
     assert root_attrs.pop("output.mime_type") == "text/plain"
     assert starts_with(root_attrs.pop("output.value"), "The tool `")
+    assert root_attrs.pop("server.address") == "bedrock-agent-runtime.us-east-1.amazonaws.com"
+    assert root_attrs.pop("server.port") == 443
     assert not root_attrs
 
 

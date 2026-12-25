@@ -101,6 +101,8 @@ def _assert_retrieve_span_attributes(
         score = attrs.pop(f"{prefix}.score")
         assert isinstance(score, float)
         assert 0.0 <= score <= 1.0
+    assert attrs.pop("server.address") == "bedrock-agent-runtime.ap-south-1.amazonaws.com"
+    assert attrs.pop("server.port") == 443
     assert not attrs, f"Unexpected extra attributes: {attrs}"
 
 
@@ -125,6 +127,8 @@ def _assert_retrieve_and_generate_kb_span_attributes(attrs: Dict[str, Any]) -> N
         metadata = attrs.pop(f"{prefix}.metadata")
         assert '"customDocumentLocation": {"id": "2222"}' in metadata
         assert '"x-amz-bedrock-kb-data-source-id": "VYV3J5D9O6"' in metadata
+    assert attrs.pop("server.address") == "bedrock-agent-runtime.ap-south-1.amazonaws.com"
+    assert attrs.pop("server.port") == 443
     assert not attrs, f"Unexpected attributes found: {attrs}"
 
 
@@ -234,6 +238,8 @@ def _assert_external_s3_rag_span_attributes(attrs: Dict[str, Any]) -> None:
     assert '"modelArn": "anthropic.claude-3-haiku-20240307-v1:0"' in invocation
 
     # Final assertion: no unexpected attributes remain
+    assert attrs.pop("server.address") == "bedrock-agent-runtime.ap-south-1.amazonaws.com"
+    assert attrs.pop("server.port") == 443
     assert not attrs, f"Unexpected attributes found: {attrs}"
 
 

@@ -26,7 +26,7 @@ from openinference.instrumentation import (
     get_attributes_from_context,
 )
 from openinference.instrumentation.bedrock._attribute_extractor import AttributeExtractor
-from openinference.instrumentation.bedrock.utils import _StreamClosed
+from openinference.instrumentation.bedrock.utils import _get_server_attributes, _StreamClosed
 
 logger = logging.getLogger(__name__)
 
@@ -62,7 +62,10 @@ def _retrieve_wrapper(tracer: Tracer) -> Callable[[BaseClient], Callable[..., An
                 if context_api.get_value(_SUPPRESS_INSTRUMENTATION_KEY):
                     return await wrapped_client._unwrapped_retrieve(*args, **kwargs)  # type: ignore
 
-                with tracer.start_as_current_span("bedrock.retrieve") as span:
+                with tracer.start_as_current_span(
+                    "bedrock.retrieve",
+                    attributes=_get_server_attributes(wrapped_client),
+                ) as span:
                     span.set_attributes(
                         AttributeExtractor.extract_bedrock_retrieve_input_attributes(
                             cast("RetrieveRequestTypeDef", kwargs)
@@ -86,7 +89,10 @@ def _retrieve_wrapper(tracer: Tracer) -> Callable[[BaseClient], Callable[..., An
                 if context_api.get_value(_SUPPRESS_INSTRUMENTATION_KEY):
                     return wrapped_client._unwrapped_retrieve(*args, **kwargs)  # type: ignore
 
-                with tracer.start_as_current_span("bedrock.retrieve") as span:
+                with tracer.start_as_current_span(
+                    "bedrock.retrieve",
+                    attributes=_get_server_attributes(wrapped_client),
+                ) as span:
                     span.set_attributes(
                         AttributeExtractor.extract_bedrock_retrieve_input_attributes(
                             cast("RetrieveRequestTypeDef", kwargs)
@@ -137,7 +143,10 @@ def _retrieve_and_generate_wrapper(tracer: Tracer) -> Callable[[BaseClient], Cal
                 if context_api.get_value(_SUPPRESS_INSTRUMENTATION_KEY):
                     return await wrapped_client._unwrapped_retrieve_and_generate(*args, **kwargs)  # type: ignore
 
-                with tracer.start_as_current_span("bedrock.retrieve_and_generate") as span:
+                with tracer.start_as_current_span(
+                    "bedrock.retrieve_and_generate",
+                    attributes=_get_server_attributes(wrapped_client),
+                ) as span:
                     span.set_attributes(
                         AttributeExtractor.extract_bedrock_rag_input_attributes(
                             cast("RetrieveAndGenerateRequestTypeDef", kwargs)
@@ -163,7 +172,10 @@ def _retrieve_and_generate_wrapper(tracer: Tracer) -> Callable[[BaseClient], Cal
                 if context_api.get_value(_SUPPRESS_INSTRUMENTATION_KEY):
                     return wrapped_client._unwrapped_retrieve_and_generate(*args, **kwargs)  # type: ignore
 
-                with tracer.start_as_current_span("bedrock.retrieve_and_generate") as span:
+                with tracer.start_as_current_span(
+                    "bedrock.retrieve_and_generate",
+                    attributes=_get_server_attributes(wrapped_client),
+                ) as span:
                     span.set_attributes(
                         AttributeExtractor.extract_bedrock_rag_input_attributes(
                             cast("RetrieveAndGenerateRequestTypeDef", kwargs)

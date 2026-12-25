@@ -70,6 +70,8 @@ def assert_test_apply_guardrails_span(span: Any) -> None:
         "automatedReasoningPolicyUnits": 0,
         "automatedReasoningPolicies": 0,
     }
+    assert attributes.pop("server.address") == "bedrock-runtime.us-east-1.amazonaws.com"
+    assert attributes.pop("server.port") == 443
     assert not attributes
 
 
@@ -170,6 +172,8 @@ def assert_success_guardrails_span(span: Any) -> None:
         "automatedReasoningPolicyUnits": 0,
         "automatedReasoningPolicies": 0,
     }
+    assert attributes.pop("server.address") == "bedrock-runtime.us-east-1.amazonaws.com"
+    assert attributes.pop("server.port") == 443
     assert not attributes
 
 

@@ -10,6 +10,7 @@ import wrapt
 from opentelemetry import context as context_api
 from opentelemetry.context import _SUPPRESS_INSTRUMENTATION_KEY
 from opentelemetry.trace import Span, Status, StatusCode, Tracer
+from opentelemetry.util.types import AttributeValue
 from typing_extensions import override
 
 from openinference.instrumentation import (
@@ -42,6 +43,7 @@ from openinference.instrumentation.bedrock._response_accumulator import _Respons
 from openinference.instrumentation.bedrock.utils import (
     _EventStream,
     _finish,
+    _get_server_attributes,
     _StreamClosed,
     _use_span,
 )
@@ -360,9 +362,11 @@ def _is_async_at_decoration(wrapped: Callable[..., Any]) -> bool:
 class _WithTracer:
     def __init__(self, tracer: Tracer):
         self._tracer = tracer
+        self._server_attributes: Dict[str, AttributeValue] = {}
 
     def __call__(self, wrapped: Callable[..., Any]) -> Any:
         """Route to sync or async wrapper at decoration time."""
+        self._server_attributes = _get_server_attributes(getattr(wrapped, "__self__", None))
         if _is_async_at_decoration(wrapped):
             return self._wrap_async(wrapped)
         return self._wrap_sync(wrapped)
@@ -474,6 +478,7 @@ class _InvokeModelWithResponseStream(_WithTracer):
             return wrapped(*args, **kwargs)
         with self._tracer.start_as_current_span(
             self._name,
+            attributes=self._server_attributes,
             end_on_exit=False,
         ) as span:
             try:
@@ -503,6 +508,7 @@ class _InvokeModelWithResponseStream(_WithTracer):
             return await wrapped(*args, **kwargs)
         with self._tracer.start_as_current_span(
             self._name,
+            attributes=self._server_attributes,
             end_on_exit=False,
         ) as span:
             try:
@@ -586,9 +592,10 @@ class _ConverseStream(_WithTracer):
             return wrapped(*args, **kwargs)
         with self._tracer.start_as_current_span(
             self._name,
-            attributes=get_attributes_from_request_data(
-                cast("ConverseStreamRequestTypeDef", kwargs)
-            ),
+            attributes={
+                **self._server_attributes,
+                **get_attributes_from_request_data(cast("ConverseStreamRequestTypeDef", kwargs)),
+            },
             end_on_exit=False,
         ) as span:
             response = wrapped(*args, **kwargs)
@@ -605,9 +612,10 @@ class _ConverseStream(_WithTracer):
             return await wrapped(*args, **kwargs)
         with self._tracer.start_as_current_span(
             self._name,
-            attributes=get_attributes_from_request_data(
-                cast("ConverseStreamRequestTypeDef", kwargs)
-            ),
+            attributes={
+                **self._server_attributes,
+                **get_attributes_from_request_data(cast("ConverseStreamRequestTypeDef", kwargs)),
+            },
             end_on_exit=False,
         ) as span:
             try:
@@ -667,6 +675,7 @@ class _InvokeAgentWithResponseStream(_WithTracer):
             return wrapped(*args, **kwargs)
         with self._tracer.start_as_current_span(
             f"bedrock_agent.{wrapped.__name__}",
+            attributes=self._server_attributes,
             end_on_exit=False,
         ) as span:
             self.handle_request_attributes(span, kwargs)
@@ -691,6 +700,7 @@ class _InvokeAgentWithResponseStream(_WithTracer):
             return await wrapped(*args, **kwargs)
         with self._tracer.start_as_current_span(
             f"bedrock_agent.{wrapped.__name__}",
+            attributes=self._server_attributes,
             end_on_exit=False,
         ) as span:
             self.handle_request_attributes(span, kwargs)
@@ -748,6 +758,7 @@ class _RetrieveAndGenerateStream(_WithTracer):
             return wrapped(*args, **kwargs)
         with self._tracer.start_as_current_span(
             self._name,
+            attributes=self._server_attributes,
             end_on_exit=False,
         ) as span:
             try:
@@ -779,6 +790,7 @@ class _RetrieveAndGenerateStream(_WithTracer):
             return await wrapped(*args, **kwargs)
         with self._tracer.start_as_current_span(
             self._name,
+            attributes=self._server_attributes,
             end_on_exit=False,
         ) as span:
             try:
@@ -913,7 +925,10 @@ def _apply_guardrail_wrapper(tracer: Tracer) -> Callable[[Any], Callable[..., An
                 if context_api.get_value(_SUPPRESS_INSTRUMENTATION_KEY):
                     return await wrapped_client._unwrapped_apply_guardrail(*args, **kwargs)
 
-                with tracer.start_as_current_span("bedrock.apply_guardrail") as span:
+                with tracer.start_as_current_span(
+                    "bedrock.apply_guardrail",
+                    attributes=_get_server_attributes(wrapped_client),
+                ) as span:
                     _set_input_attributes(span, kwargs)
                     try:
                         response = await wrapped_client._unwrapped_apply_guardrail(*args, **kwargs)
@@ -931,7 +946,10 @@ def _apply_guardrail_wrapper(tracer: Tracer) -> Callable[[Any], Callable[..., An
             if context_api.get_value(_SUPPRESS_INSTRUMENTATION_KEY):
                 return wrapped_client._unwrapped_apply_guardrail(*args, **kwargs)
 
-            with tracer.start_as_current_span("bedrock.apply_guardrail") as span:
+            with tracer.start_as_current_span(
+                "bedrock.apply_guardrail",
+                attributes=_get_server_attributes(wrapped_client),
+            ) as span:
                 _set_input_attributes(span, kwargs)
                 try:
                     response = wrapped_client._unwrapped_apply_guardrail(*args, **kwargs)

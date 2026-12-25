@@ -85,6 +85,8 @@ class TestOpenAIInvokeModel:
         assert attributes.pop(LLM_TOKEN_COUNT_PROMPT) == usage["prompt_tokens"]
         assert attributes.pop(LLM_TOKEN_COUNT_COMPLETION) == usage["completion_tokens"]
         assert attributes.pop(LLM_TOKEN_COUNT_TOTAL) == usage["total_tokens"]
+        assert attributes.pop("server.address") == "bedrock-runtime.us-east-1.amazonaws.com"
+        assert attributes.pop("server.port") == 443
         assert attributes == {}
 
 
@@ -143,6 +145,8 @@ class TestOpenAIInvokeModelWithResponseStream:
         assert attributes.pop(LLM_TOKEN_COUNT_PROMPT) == usage["prompt_tokens"]
         assert attributes.pop(LLM_TOKEN_COUNT_COMPLETION) == usage["completion_tokens"]
         assert attributes.pop(LLM_TOKEN_COUNT_TOTAL) == usage["total_tokens"]
+        assert attributes.pop("server.address") == "bedrock-runtime.us-east-1.amazonaws.com"
+        assert attributes.pop("server.port") == 443
         assert attributes == {}
 
 

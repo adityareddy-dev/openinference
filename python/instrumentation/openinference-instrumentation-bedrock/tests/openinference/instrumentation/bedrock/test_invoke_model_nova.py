@@ -81,6 +81,8 @@ class TestNovaInvokeModel:
         for k in list(attributes.keys()):
             if k.startswith("llm."):
                 attributes.pop(k)
+        assert attributes.pop("server.address") == "bedrock-runtime.us-east-1.amazonaws.com"
+        assert attributes.pop("server.port") == 443
         assert attributes == {}
 
     @pytest.mark.vcr(
@@ -140,6 +142,8 @@ class TestNovaInvokeModel:
         for k in list(attributes.keys()):
             if k.startswith("llm."):
                 attributes.pop(k)
+        assert attributes.pop("server.address") == "bedrock-runtime.us-east-1.amazonaws.com"
+        assert attributes.pop("server.port") == 443
         assert attributes == {}
 
     @pytest.mark.vcr(
@@ -238,6 +242,8 @@ class TestNovaInvokeModel:
         for k in list(attributes.keys()):
             if k.startswith("llm."):
                 attributes.pop(k)
+        assert attributes.pop("server.address") == "bedrock-runtime.us-east-1.amazonaws.com"
+        assert attributes.pop("server.port") == 443
         assert attributes == {}
 
     @pytest.mark.vcr(
@@ -286,6 +292,8 @@ class TestNovaInvokeModel:
         message_keys = [k for k in remaining if k.startswith("llm.")]
         for k in message_keys:
             attributes.pop(k)
+        assert attributes.pop("server.address") == "bedrock-runtime.us-east-1.amazonaws.com"
+        assert attributes.pop("server.port") == 443
         assert attributes == {}
 
 
@@ -354,6 +362,8 @@ class TestNovaInvokeModelWithResponseStream:
         for k in list(attributes.keys()):
             if k.startswith("llm."):
                 attributes.pop(k)
+        assert attributes.pop("server.address") == "bedrock-runtime.us-east-1.amazonaws.com"
+        assert attributes.pop("server.port") == 443
         assert attributes == {}
 
 

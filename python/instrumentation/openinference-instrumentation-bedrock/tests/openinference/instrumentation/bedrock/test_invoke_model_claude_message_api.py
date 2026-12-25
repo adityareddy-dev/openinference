@@ -396,6 +396,8 @@ def _assert_invoke_model_span_attributes(
     assert output_value["model"] == "claude-3-haiku-20240307"
     assert output_value["usage"]["input_tokens"] == 38
     assert output_value["usage"]["output_tokens"] == 246
+    assert attributes.pop("server.address") == "bedrock-runtime.us-east-1.amazonaws.com"
+    assert attributes.pop("server.port") == 443
     assert not attributes, f"Unexpected leftover attributes: {attributes}"
 
 
@@ -436,6 +438,8 @@ def _assert_invoke_model_with_image_span_attributes(attributes: Dict[str, Any]) 
     assert attributes.pop(f"{prefix}.1.message_content.image.image.url").startswith(
         "data:image/webp;base64,R0lGOD"
     )
+    assert attributes.pop("server.address") == "bedrock-runtime.us-east-1.amazonaws.com"
+    assert attributes.pop("server.port") == 443
     assert not attributes, f"Unexpected leftover attributes: {attributes}"
 
 

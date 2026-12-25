@@ -436,7 +436,9 @@ def test_unparsed_body_stream_span_ends_when_stream_is_left(
     assert span.status.status_code == status_code
     assert not span.events
     assert dict(span.attributes or {}) == {
-        OPENINFERENCE_SPAN_KIND: OpenInferenceSpanKindValues.LLM.value
+        OPENINFERENCE_SPAN_KIND: OpenInferenceSpanKindValues.LLM.value,
+        "server.address": "bedrock-runtime.us-east-1.amazonaws.com",
+        "server.port": 443,
     }
 
 
@@ -545,6 +547,8 @@ def _assert_closed_converse_stream_span(span: ReadableSpan) -> None:
         attributes.pop(f"{LLM_OUTPUT_MESSAGES}.0.{MESSAGE_CONTENTS}.0.{CONTENT_TEXT}") == "one two"
     )
     # No stop reason or usage arrived before the stream was closed.
+    assert attributes.pop("server.address") == "bedrock-runtime.us-east-1.amazonaws.com"
+    assert attributes.pop("server.port") == 443
     assert not attributes
 
 
@@ -605,6 +609,8 @@ def test_closed_invoke_model_stream_span_attributes(
     # The message start reports the prompt tokens; the completion count comes at the end.
     assert attributes.pop(LLM_TOKEN_COUNT_PROMPT) == 3
     assert attributes.pop(LLM_TOKEN_COUNT_TOTAL) == 3
+    assert attributes.pop("server.address") == "bedrock-runtime.us-east-1.amazonaws.com"
+    assert attributes.pop("server.port") == 443
     assert not attributes
 
 
@@ -637,6 +643,8 @@ def test_closed_nova_invoke_model_stream_span_attributes(
         attributes.pop(f"{LLM_OUTPUT_MESSAGES}.0.{MESSAGE_CONTENTS}.0.{CONTENT_TEXT}") == "one two"
     )
     # No usage arrived before the stream was closed.
+    assert attributes.pop("server.address") == "bedrock-runtime.us-east-1.amazonaws.com"
+    assert attributes.pop("server.port") == 443
     assert not attributes
 
 
@@ -662,6 +670,8 @@ def test_closed_openai_invoke_model_stream_span_attributes(
     assert attributes.pop(f"{LLM_OUTPUT_MESSAGES}.0.{MESSAGE_ROLE}") == "assistant"
     assert attributes.pop(f"{LLM_OUTPUT_MESSAGES}.0.{MESSAGE_CONTENT}") == "one two"
     # No finish reason or usage arrived before the stream was closed.
+    assert attributes.pop("server.address") == "bedrock-runtime.us-east-1.amazonaws.com"
+    assert attributes.pop("server.port") == 443
     assert not attributes
 
 
@@ -679,6 +689,8 @@ def test_closed_invoke_agent_span_attributes(
     assert attributes.pop(INPUT_VALUE) == "hi"
     assert attributes.pop(OUTPUT_VALUE) == "one two."
     assert attributes.pop(OUTPUT_MIME_TYPE) == "text/plain"
+    assert attributes.pop("server.address") == "bedrock-agent-runtime.us-east-1.amazonaws.com"
+    assert attributes.pop("server.port") == 443
     assert not attributes
 
 
@@ -704,6 +716,8 @@ def test_closed_retrieve_and_generate_stream_span_attributes(
     assert attributes.pop(INPUT_MIME_TYPE) == "text/plain"
     assert attributes.pop(OUTPUT_VALUE) == "one two."
     assert attributes.pop(OUTPUT_MIME_TYPE) == "text/plain"
+    assert attributes.pop("server.address") == "bedrock-agent-runtime.us-east-1.amazonaws.com"
+    assert attributes.pop("server.port") == 443
     assert not attributes
 
 

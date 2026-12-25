@@ -1,10 +1,22 @@
 from __future__ import annotations
 
 import logging
-from typing import Any, AsyncIterator, Callable, ContextManager, Iterator, Mapping, Optional, cast
+from typing import (
+    Any,
+    AsyncIterator,
+    Callable,
+    ContextManager,
+    Dict,
+    Iterator,
+    Mapping,
+    Optional,
+    cast,
+)
+from urllib.parse import urlsplit
 
 import wrapt
 from botocore.eventstream import EventStream
+from opentelemetry.semconv.attributes.server_attributes import SERVER_ADDRESS, SERVER_PORT
 from opentelemetry.trace import Span, Status, StatusCode, use_span
 from opentelemetry.util.types import AttributeValue
 
@@ -21,6 +33,8 @@ from openinference.semconv.trace import (
 
 logger = logging.getLogger(__name__)
 logger.addHandler(logging.NullHandler())
+
+_DEFAULT_PORTS = {"http": 80, "https": 443}
 
 
 class _StreamClosed(StopIteration):
@@ -172,6 +186,23 @@ class _EventStream(wrapt.ObjectProxy):  # type: ignore[misc,name-defined,type-ar
             callback(_StreamClosed())
         except Exception:
             logger.exception("Failed to finish the span of a stream that was closed early")
+
+
+def _get_server_attributes(client: Any) -> Dict[str, AttributeValue]:
+    """
+    The host and port of the endpoint that the boto3 client sends its requests to. The path is
+    not recorded, since it can carry tenant identifiers.
+    """
+    attributes: Dict[str, AttributeValue] = {}
+    try:
+        url = urlsplit(client.meta.endpoint_url)
+        if host := url.hostname:
+            attributes[SERVER_ADDRESS] = host
+            if port := url.port or _DEFAULT_PORTS.get(url.scheme):
+                attributes[SERVER_PORT] = port
+    except Exception:
+        logger.warning("Failed to get the server address", exc_info=True)
+    return attributes
 
 
 def _use_span(span: Span) -> Callable[[], ContextManager[Span]]:

@@ -203,6 +203,8 @@ def test_invoke_model_nova(
     for k in list(attributes.keys()):
         if k.startswith("llm."):
             attributes.pop(k)
+    assert attributes.pop("server.address") == "bedrock-runtime.us-east-1.amazonaws.com"
+    assert attributes.pop("server.port") == 443
     assert attributes == {}
 
 
@@ -295,6 +297,8 @@ def test_invoke_client(
             prompt_template_version,
             prompt_template_variables,
         )
+    assert attributes.pop("server.address") == "bedrock-runtime.us-east-1.amazonaws.com"
+    assert attributes.pop("server.port") == 443
     assert attributes == {}
 
 
@@ -384,6 +388,8 @@ def test_invoke_client_with_missing_tokens(
             prompt_template_version,
             prompt_template_variables,
         )
+    assert attributes.pop("server.address") == "bedrock-runtime.us-east-1.amazonaws.com"
+    assert attributes.pop("server.port") == 443
     assert attributes == {}
 
 
@@ -1000,6 +1006,8 @@ def _run_converse_checks(
             prompt_template_version,
             prompt_template_variables,
         )
+    assert attributes.pop("server.address") == "bedrock-runtime.us-east-1.amazonaws.com"
+    assert attributes.pop("server.port") == 443
     assert attributes == {}
 
 
@@ -1249,6 +1257,8 @@ def test_converse_client_invocation_parameters(
     assert attributes.pop(LLM_TOKEN_COUNT_COMPLETION) == 2
     assert attributes.pop(LLM_TOKEN_COUNT_TOTAL) == 5
     assert attributes.pop(LLM_FINISH_REASON) == "end_turn"
+    assert attributes.pop("server.address") == "bedrock-runtime.us-east-1.amazonaws.com"
+    assert attributes.pop("server.port") == 443
     assert not attributes
 
 

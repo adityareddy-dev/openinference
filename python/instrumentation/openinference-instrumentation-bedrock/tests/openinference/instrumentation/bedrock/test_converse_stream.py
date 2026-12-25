@@ -264,6 +264,8 @@ def _assert_converse_stream_text_message_attrs(attributes: Dict[str, Any]) -> No
     assert attributes.pop("output.value").startswith(
         '{"role": "assistant", "content": [{"text": "The sum of the numbers from 1 to 10 is 55.'
     )
+    assert attributes.pop("server.address") == "bedrock-runtime.us-east-1.amazonaws.com"
+    assert attributes.pop("server.port") == 443
     assert not attributes
 
 
@@ -298,6 +300,8 @@ def _assert_converse_stream_tool_message_attrs(attributes: Dict[str, Any]) -> No
     assert attributes.pop("output.value").startswith(
         '{"role": "assistant", "content": [{"toolUse": {"toolUseId": "tooluse_'
     )
+    assert attributes.pop("server.address") == "bedrock-runtime.us-east-1.amazonaws.com"
+    assert attributes.pop("server.port") == 443
     assert attributes == {}
 
 
@@ -348,6 +352,8 @@ def _assert_converse_stream_tool_response_message_attrs(
     )
     assert "Get the most popular song" in attributes.pop("llm.tools.0.tool.json_schema")
     assert "radio station WZPZ" in attributes.pop("output.value")
+    assert attributes.pop("server.address") == "bedrock-runtime.us-east-1.amazonaws.com"
+    assert attributes.pop("server.port") == 443
     assert attributes == {}
 
 
@@ -446,6 +452,8 @@ def test_converse_tool_use_message(
     assert isinstance(tools_schema := attributes.pop("llm.tools.0.tool.json_schema"), str)
     assert "top_song" in tools_schema
 
+    assert attributes.pop("server.address") == "bedrock-runtime.us-east-1.amazonaws.com"
+    assert attributes.pop("server.port") == 443
     assert attributes == {}
 
 
