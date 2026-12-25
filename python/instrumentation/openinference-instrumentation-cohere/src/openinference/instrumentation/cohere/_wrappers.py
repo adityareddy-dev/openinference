@@ -2,6 +2,7 @@ import logging
 from abc import ABC
 from contextlib import contextmanager
 from inspect import Signature, signature
+from itertools import chain
 from typing import (
     Any,
     Callable,
@@ -14,9 +15,11 @@ from typing import (
     Optional,
     Tuple,
 )
+from urllib.parse import urlsplit
 
 import opentelemetry.context as context_api
 from opentelemetry import trace as trace_api
+from opentelemetry.semconv.attributes.server_attributes import SERVER_ADDRESS, SERVER_PORT
 from opentelemetry.trace import INVALID_SPAN
 from opentelemetry.util.types import AttributeValue
 
@@ -37,6 +40,8 @@ from openinference.instrumentation.cohere._with_span import _WithSpan
 logger = logging.getLogger(__name__)
 logger.addHandler(logging.NullHandler())
 
+_DEFAULT_PORTS = {"http": 80, "https": 443}
+
 
 class _WithTracer(ABC):
     """Base class for wrappers that need a tracer."""
@@ -52,6 +57,7 @@ class _WithTracer(ABC):
         self,
         span_name: str,
         request_parameters: Mapping[str, Any],
+        instance: Any,
     ) -> Iterator[_WithSpan]:
         # Because OTEL has a default limit of 128 attributes, we split our
         # attributes into two tiers: the fixed-size "attributes" are set when the
@@ -63,7 +69,10 @@ class _WithTracer(ABC):
             span = self._tracer.start_span(
                 name=span_name,
                 attributes=dict(
-                    self._request_extractor.get_attributes_from_request(request_parameters)
+                    chain(
+                        _get_server_address(instance),
+                        self._request_extractor.get_attributes_from_request(request_parameters),
+                    )
                 ),
             )
         except Exception:
@@ -88,6 +97,7 @@ class _WithTracer(ABC):
         self,
         span_name: str,
         request_parameters: Mapping[str, Any],
+        instance: Any,
     ) -> Iterator[_WithSpan]:
         # As in _start_as_current_span, the per-text attributes are extras, so that
         # a long list of texts cannot crowd the fixed-size attributes off the span.
@@ -96,7 +106,12 @@ class _WithTracer(ABC):
             span = self._tracer.start_span(
                 name=span_name,
                 attributes=dict(
-                    self._request_extractor.get_attributes_from_embed_request(request_parameters)
+                    chain(
+                        _get_server_address(instance),
+                        self._request_extractor.get_attributes_from_embed_request(
+                            request_parameters
+                        ),
+                    )
                 ),
             )
         except Exception:
@@ -123,13 +138,19 @@ class _WithTracer(ABC):
         self,
         span_name: str,
         request_parameters: Mapping[str, Any],
+        instance: Any,
     ) -> Iterator[_WithSpan]:
         span: trace_api.Span
         try:
             span = self._tracer.start_span(
                 name=span_name,
                 attributes=dict(
-                    self._request_extractor.get_attributes_from_rerank_request(request_parameters)
+                    chain(
+                        _get_server_address(instance),
+                        self._request_extractor.get_attributes_from_rerank_request(
+                            request_parameters
+                        ),
+                    )
                 ),
             )
         except Exception:
@@ -264,6 +285,30 @@ def _parse_args(
     return request_data
 
 
+def _get_server_address(instance: Any) -> Iterator[Tuple[str, AttributeValue]]:
+    """Yield the host and port of the base URL of the client that ``instance`` belongs to.
+
+    The path of the base URL is not recorded, since it can carry tenant identifiers.
+    """
+    try:
+        # ``ClientV2`` has the client wrapper itself, ``Client.v2`` only through its raw client.
+        client = getattr(instance, "_client_wrapper", None) or instance._raw_client._client_wrapper
+        hooks = client.httpx_client.httpx_client.event_hooks["request"]
+        if any(str(getattr(hook, "__module__", "")).startswith("cohere.") for hook in hooks):
+            # The SDK's AWS and OCI clients hold a placeholder base URL and send their requests
+            # elsewhere from a request hook of their own.
+            return
+        url = urlsplit(client.get_base_url())
+        host, port = url.hostname, url.port or _DEFAULT_PORTS.get(url.scheme)
+    except Exception:
+        logger.exception("Failed to get the server address")
+        return
+    if host:
+        yield SERVER_ADDRESS, host
+        if port:
+            yield SERVER_PORT, port
+
+
 class _ChatWrapper(_WithTracer):
     """Wraps ``cohere.V2Client.chat`` to trace synchronous chat calls."""
 
@@ -278,7 +323,7 @@ class _ChatWrapper(_WithTracer):
             return wrapped(*args, **kwargs)
 
         request_parameters = _parse_args(signature(wrapped), *args, **kwargs)
-        with self._start_as_current_span("ClientV2.chat", request_parameters) as span:
+        with self._start_as_current_span("ClientV2.chat", request_parameters, instance) as span:
             try:
                 response = wrapped(*args, **kwargs)
             except BaseException as exception:
@@ -302,7 +347,9 @@ class _AsyncChatWrapper(_WithTracer):
             return await wrapped(*args, **kwargs)
 
         request_parameters = _parse_args(signature(wrapped), *args, **kwargs)
-        with self._start_as_current_span("AsyncClientV2.chat", request_parameters) as span:
+        with self._start_as_current_span(
+            "AsyncClientV2.chat", request_parameters, instance
+        ) as span:
             try:
                 response = await wrapped(*args, **kwargs)
             except BaseException as exception:
@@ -328,7 +375,9 @@ class _ChatStreamWrapper(_WithTracer):
         request_parameters = _parse_args(signature(wrapped), *args, **kwargs)
         # The span is not finished here: the response arrives as the returned
         # iterator is consumed, so _Stream ends the span when it is exhausted.
-        with self._start_as_current_span("ClientV2.chat_stream", request_parameters) as span:
+        with self._start_as_current_span(
+            "ClientV2.chat_stream", request_parameters, instance
+        ) as span:
             try:
                 stream = wrapped(*args, **kwargs)
             except BaseException as exception:
@@ -355,7 +404,9 @@ class _AsyncChatStreamWrapper(_WithTracer):
             return wrapped(*args, **kwargs)
 
         request_parameters = _parse_args(signature(wrapped), *args, **kwargs)
-        with self._start_as_current_span("AsyncClientV2.chat_stream", request_parameters) as span:
+        with self._start_as_current_span(
+            "AsyncClientV2.chat_stream", request_parameters, instance
+        ) as span:
             try:
                 stream = wrapped(*args, **kwargs)
             except BaseException as exception:
@@ -378,7 +429,9 @@ class _EmbedWrapper(_WithTracer):
             return wrapped(*args, **kwargs)
 
         request_parameters = _parse_args(signature(wrapped), *args, **kwargs)
-        with self._start_as_current_embed_span("CreateEmbeddings", request_parameters) as span:
+        with self._start_as_current_embed_span(
+            "CreateEmbeddings", request_parameters, instance
+        ) as span:
             try:
                 response = wrapped(*args, **kwargs)
             except BaseException as exception:
@@ -402,7 +455,9 @@ class _AsyncEmbedWrapper(_WithTracer):
             return await wrapped(*args, **kwargs)
 
         request_parameters = _parse_args(signature(wrapped), *args, **kwargs)
-        with self._start_as_current_embed_span("CreateEmbeddings", request_parameters) as span:
+        with self._start_as_current_embed_span(
+            "CreateEmbeddings", request_parameters, instance
+        ) as span:
             try:
                 response = await wrapped(*args, **kwargs)
             except BaseException as exception:
@@ -426,7 +481,9 @@ class _RerankWrapper(_WithTracer):
             return wrapped(*args, **kwargs)
 
         request_parameters = _parse_args(signature(wrapped), *args, **kwargs)
-        with self._start_as_current_rerank_span("ClientV2.rerank", request_parameters) as span:
+        with self._start_as_current_rerank_span(
+            "ClientV2.rerank", request_parameters, instance
+        ) as span:
             try:
                 response = wrapped(*args, **kwargs)
             except BaseException as exception:
@@ -450,7 +507,9 @@ class _AsyncRerankWrapper(_WithTracer):
             return await wrapped(*args, **kwargs)
 
         request_parameters = _parse_args(signature(wrapped), *args, **kwargs)
-        with self._start_as_current_rerank_span("AsyncClientV2.rerank", request_parameters) as span:
+        with self._start_as_current_rerank_span(
+            "AsyncClientV2.rerank", request_parameters, instance
+        ) as span:
             try:
                 response = await wrapped(*args, **kwargs)
             except BaseException as exception:

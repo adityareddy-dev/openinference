@@ -8,6 +8,7 @@ from types import SimpleNamespace
 from typing import Any, Dict, Iterator, List, Sequence, cast
 
 import cohere
+import httpx
 import pytest
 from cohere.core.request_options import RequestOptions
 from cohere.types import (
@@ -36,6 +37,7 @@ from cohere.v2.types import (
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+from opentelemetry.semconv.attributes.server_attributes import SERVER_ADDRESS, SERVER_PORT
 from opentelemetry.trace import StatusCode
 from opentelemetry.util._importlib_metadata import entry_points
 
@@ -366,6 +368,160 @@ async def test_async_chat_cancellation_ends_span(
     assert attrs[SpanAttributes.LLM_SYSTEM] == "cohere"
     assert attrs[SpanAttributes.LLM_MODEL_NAME] == "command-a-03-2025"
     assert span.status.status_code == StatusCode.ERROR
+
+
+@pytest.mark.parametrize(
+    "base_url, address, port",
+    [
+        pytest.param("https://key:secret@gateway.example/acme", "gateway.example", 443, id="path"),
+        pytest.param("http://gateway.example", "gateway.example", 80, id="http"),
+        pytest.param("http://[::1]:8000/acme", "::1", 8000, id="ipv6"),
+    ],
+)
+def test_server_address_leaves_out_the_rest_of_the_base_url(
+    in_memory_span_exporter: InMemorySpanExporter,
+    monkeypatch: pytest.MonkeyPatch,
+    base_url: str,
+    address: str,
+    port: int,
+) -> None:
+    monkeypatch.setattr(
+        RawV2Client, "chat", lambda self, **k: SimpleNamespace(data=_text_response())
+    )
+    cohere.ClientV2(api_key="fake-key", base_url=base_url).chat(
+        model="command-a-03-2025",
+        messages=[_user_message("Why is the sky blue?")],
+    )
+
+    (span,) = in_memory_span_exporter.get_finished_spans()
+    attrs = dict(span.attributes or {})
+    assert attrs[SERVER_ADDRESS] == address
+    assert attrs[SERVER_PORT] == port
+    assert not any("secret" in str(value) or "acme" in str(value) for value in attrs.values())
+
+
+_ALL_METHODS = pytest.mark.parametrize(
+    "method, arguments",
+    [
+        ("chat", {"model": "command-a-03-2025", "messages": [_user_message("Hi")]}),
+        ("chat_stream", {"model": "command-a-03-2025", "messages": [_user_message("Hi")]}),
+        ("embed", {"model": "embed-v4.0", "input_type": "search_query", "texts": ["Hi"]}),
+        ("rerank", {"model": "rerank-v3.5", "query": "Hi", "documents": ["Hi"]}),
+    ],
+)
+
+
+def _bad_request(received: List[httpx.Request]) -> httpx.MockTransport:
+    """A transport that keeps the requests it receives and answers each with an error."""
+
+    def _handler(request: httpx.Request) -> httpx.Response:
+        received.append(request)
+        return httpx.Response(400, json={"message": "bad request"})
+
+    return httpx.MockTransport(_handler)
+
+
+@pytest.mark.parametrize("resource", ["ClientV2", "Client.v2"])
+@_ALL_METHODS
+def test_server_address_is_where_the_request_goes(
+    in_memory_span_exporter: InMemorySpanExporter,
+    resource: str,
+    method: str,
+    arguments: Dict[str, Any],
+) -> None:
+    received: List[httpx.Request] = []
+    options: Any = {
+        "api_key": "fake-key",
+        "base_url": "http://localhost:8000",
+        "httpx_client": httpx.Client(transport=_bad_request(received)),
+    }
+    client: Any = (
+        cohere.ClientV2(**options) if resource == "ClientV2" else cohere.Client(**options).v2
+    )
+    with pytest.raises(cohere.BadRequestError):
+        list(getattr(client, method)(**arguments))
+
+    (request,) = received
+    (span,) = in_memory_span_exporter.get_finished_spans()
+    attrs = dict(span.attributes or {})
+    assert attrs[SERVER_ADDRESS] == request.url.host == "localhost"
+    assert attrs[SERVER_PORT] == request.url.port == 8000
+
+
+@_ALL_METHODS
+async def test_async_server_address_is_where_the_request_goes(
+    in_memory_span_exporter: InMemorySpanExporter,
+    method: str,
+    arguments: Dict[str, Any],
+) -> None:
+    received: List[httpx.Request] = []
+    client: Any = cohere.AsyncClientV2(
+        api_key="fake-key",
+        base_url="http://localhost:8000",
+        httpx_client=httpx.AsyncClient(transport=_bad_request(received)),
+    )
+    with pytest.raises(cohere.BadRequestError):
+        result = getattr(client, method)(**arguments)
+        if method == "chat_stream":
+            [event async for event in result]
+        else:
+            await result
+
+    (request,) = received
+    (span,) = in_memory_span_exporter.get_finished_spans()
+    attrs = dict(span.attributes or {})
+    assert attrs[SERVER_ADDRESS] == request.url.host == "localhost"
+    assert attrs[SERVER_PORT] == request.url.port == 8000
+
+
+def test_server_address_is_not_recorded_when_the_sdk_redirects_requests(
+    in_memory_span_exporter: InMemorySpanExporter,
+) -> None:
+    """The SDK's AWS and OCI clients set their real URL this way and hold an unused base URL."""
+
+    def _redirect(request: httpx.Request) -> None:
+        request.url = httpx.URL("https://bedrock-runtime.us-east-1.amazonaws.com/model")
+
+    _redirect.__module__ = "cohere.aws_client"
+    received: List[httpx.Request] = []
+    client = cohere.ClientV2(
+        api_key="fake-key",
+        base_url="https://api.cohere.com",
+        httpx_client=httpx.Client(
+            transport=_bad_request(received), event_hooks={"request": [_redirect]}
+        ),
+    )
+    with pytest.raises(cohere.BadRequestError):
+        client.chat(model="command-a-03-2025", messages=[_user_message("Hi")])
+
+    (request,) = received
+    assert request.url.host == "bedrock-runtime.us-east-1.amazonaws.com"
+    (span,) = in_memory_span_exporter.get_finished_spans()
+    attrs = dict(span.attributes or {})
+    assert SERVER_ADDRESS not in attrs
+    assert SERVER_PORT not in attrs
+
+
+def test_server_address_is_recorded_when_the_client_has_its_own_request_hook(
+    in_memory_span_exporter: InMemorySpanExporter,
+) -> None:
+    received: List[httpx.Request] = []
+    logged: List[httpx.Request] = []
+    client = cohere.ClientV2(
+        api_key="fake-key",
+        base_url="http://localhost:8000",
+        httpx_client=httpx.Client(
+            transport=_bad_request(received), event_hooks={"request": [logged.append]}
+        ),
+    )
+    with pytest.raises(cohere.BadRequestError):
+        client.chat(model="command-a-03-2025", messages=[_user_message("Hi")])
+
+    assert logged == received
+    (span,) = in_memory_span_exporter.get_finished_spans()
+    attrs = dict(span.attributes or {})
+    assert attrs[SERVER_ADDRESS] == "localhost"
+    assert attrs[SERVER_PORT] == 8000
 
 
 def test_suppress_tracing(
@@ -1164,6 +1320,8 @@ def test_embed(
     assert attrs.pop(SpanAttributes.LLM_TOKEN_COUNT_PROMPT) == 5
     assert attrs.pop(SpanAttributes.LLM_TOKEN_COUNT_TOTAL) == 5
     assert attrs.pop(SpanAttributes.LLM_TOKEN_COUNT_PROMPT_DETAILS_CACHE_READ) == 3
+    assert attrs.pop(SERVER_ADDRESS) == "api.cohere.com"
+    assert attrs.pop(SERVER_PORT) == 443
     assert not attrs
 
 
@@ -1491,6 +1649,8 @@ def test_rerank(
     assert attrs.pop(SpanAttributes.USER_ID) == "rerank-user"
     assert json.loads(str(attrs.pop(SpanAttributes.METADATA))) == {"env": "test"}
     assert list(cast(Sequence[str], attrs.pop(SpanAttributes.TAG_TAGS))) == ["rerank"]
+    assert attrs.pop(SERVER_ADDRESS) == "api.cohere.com"
+    assert attrs.pop(SERVER_PORT) == 443
     assert not attrs
 
 
