@@ -34,6 +34,9 @@ OpenInference attributes are removed, so the exported span carries `gen_ai.*` pl
   `LLM` span without prompts or messages, e.g. an image or audio request, or if the name was changed after the span
   started. A name chosen through the framework, e.g. a LangChain `run_name` on a model call, is replaced too. Spans the
   application starts keep their names.
+- A span that an OpenInference instrumentor started is exported as `UNSET` where it would otherwise be `OK`, because
+  the GenAI conventions leave a successful span unset. Errors are recorded as usual. Spans the application starts keep
+  the status they are given.
 - It applies to spans created through `OITracer`. Span-processor-based integrations are not affected.
 
 ## Status

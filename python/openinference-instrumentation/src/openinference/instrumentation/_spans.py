@@ -1,7 +1,7 @@
 from typing import Any, Callable, Dict, Iterable, Mapping, Optional, Union, cast
 
 import wrapt
-from opentelemetry.trace import Span
+from opentelemetry.trace import Span, Status, StatusCode
 from opentelemetry.util.types import AttributeValue
 
 from openinference.semconv.trace import (
@@ -80,6 +80,18 @@ def _is_instrumentor_span(span: Span) -> bool:
     return scope is not None and scope.name.startswith("openinference.instrumentation.")
 
 
+def _unset_ok_status(span: Span) -> None:
+    """Turn an OK status into UNSET, the status OTel conventions give a successful span.
+
+    The SDK ignores UNSET once a status is set, so this replaces the status itself. It runs when
+    the span ends and not when OK is set, because OK hides a later error: a span that is OK in the
+    other modes must not become an ERROR in this one.
+    """
+    status = getattr(span, "status", None)
+    if status is not None and status.status_code is StatusCode.OK and span.is_recording():
+        setattr(span, "_status", Status(StatusCode.UNSET))
+
+
 class OpenInferenceSpan(wrapt.ObjectProxy):  # type: ignore[misc,name-defined,type-arg,unused-ignore]
     def __init__(self, wrapped: Span, config: TraceConfig, name: Optional[str] = None) -> None:
         super().__init__(wrapped)
@@ -143,6 +155,8 @@ class OpenInferenceSpan(wrapt.ObjectProxy):  # type: ignore[misc,name-defined,ty
                 span.set_attribute(k, v)
         for k, v in reversed(self._self_important_attributes.items()):
             span.set_attribute(k, v)
+        if self._self_config.genai_semconv_only and _is_instrumentor_span(span):
+            _unset_ok_status(span)
         if self._self_config.enable_genai_semconv:
             # A span that is not being recorded - suppressed instrumentation or a
             # sampled-out span - is a NonRecordingSpan and keeps no attributes to

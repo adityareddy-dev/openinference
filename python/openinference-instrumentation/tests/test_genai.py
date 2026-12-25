@@ -1,12 +1,12 @@
 import json
 from pathlib import Path
-from typing import Any, Dict, Mapping
+from typing import Any, Dict, List, Mapping
 
 import pytest
 from jsonschema import Draft202012Validator
 from opentelemetry.sdk import trace as trace_sdk
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
-from opentelemetry.trace import SpanKind, TracerProvider
+from opentelemetry.trace import SpanKind, StatusCode, TracerProvider
 
 from openinference.instrumentation import (
     REDACTED_VALUE,
@@ -993,6 +993,63 @@ def test_get_genai_attributes_keeps_system_role_messages_in_input_messages() -> 
         {"role": "user", "parts": [{"type": "text", "content": "Hello"}]},
     ]
     assert GenAIAttributes.GEN_AI_SYSTEM_INSTRUCTIONS not in genai_attributes
+
+
+@pytest.mark.parametrize(
+    ("status_codes", "expected_status_code"),
+    [
+        ([], StatusCode.UNSET),
+        ([StatusCode.OK], StatusCode.OK),
+        ([StatusCode.ERROR], StatusCode.ERROR),
+        # OK is final, so it hides an error in every mode.
+        ([StatusCode.OK, StatusCode.ERROR], StatusCode.OK),
+        ([StatusCode.ERROR, StatusCode.OK], StatusCode.OK),
+    ],
+)
+def test_genai_semconv_only_leaves_successful_instrumentor_spans_unset(
+    status_codes: List[StatusCode],
+    expected_status_code: StatusCode,
+    tracer_provider: TracerProvider,
+    in_memory_span_exporter: InMemorySpanExporter,
+) -> None:
+    for scope, config in (
+        ("openinference.instrumentation.openai", TraceConfig(genai_semconv_only=True)),
+        ("my_app", TraceConfig(genai_semconv_only=True)),
+        ("openinference.instrumentation.openai", TraceConfig(enable_genai_semconv=True)),
+        ("openinference.instrumentation.openai", TraceConfig()),
+    ):
+        tracer = OITracer(tracer_provider.get_tracer(scope), config)
+        with tracer.start_as_current_span("span") as span:
+            for status_code in status_codes:
+                span.set_status(status_code)
+
+    expected_genai_only_status_code = (
+        StatusCode.UNSET if expected_status_code is StatusCode.OK else expected_status_code
+    )
+    assert [span.status.status_code for span in in_memory_span_exporter.get_finished_spans()] == [
+        expected_genai_only_status_code,
+        expected_status_code,
+        expected_status_code,
+        expected_status_code,
+    ]
+
+
+def test_genai_semconv_only_keeps_errors_on_instrumentor_spans(
+    tracer_provider: TracerProvider,
+    in_memory_span_exporter: InMemorySpanExporter,
+) -> None:
+    tracer = OITracer(
+        tracer_provider.get_tracer("openinference.instrumentation.openai"),
+        TraceConfig(genai_semconv_only=True),
+    )
+
+    with pytest.raises(ValueError):
+        with tracer.start_as_current_span("llm-span", openinference_span_kind="llm"):
+            raise ValueError("failed")
+
+    status = in_memory_span_exporter.get_finished_spans()[0].status
+    assert status.status_code is StatusCode.ERROR
+    assert status.description == "ValueError: failed"
 
 
 def test_genai_semconv_only_exports_genai_in_place_of_openinference_attributes(
