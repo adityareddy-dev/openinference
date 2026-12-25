@@ -2,8 +2,9 @@ import json
 import re
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple, Union
 
+from opentelemetry.sdk.version import __version__ as _SDK_VERSION
 from opentelemetry.util.types import AttributeValue
 
 from openinference.semconv.trace import (
@@ -38,6 +39,10 @@ from .config import REDACTED_VALUE
 from .helpers import safe_json_dumps
 
 _DATA_URL_PATTERN = re.compile(r"^data:(?P<mime>[^;]+);base64,(?P<content>.+)$")
+
+# opentelemetry-sdk<1.45 drops an attribute whose value is an object or an array of objects,
+# while opentelemetry-sdk>=1.45 keeps it.
+_SDK_KEEPS_NESTED_VALUES = tuple(map(int, _SDK_VERSION.split(".")[:2])) >= (1, 45)
 
 _OPENINFERENCE_SPAN_ATTRIBUTE_KEYS = frozenset(
     value
@@ -165,12 +170,10 @@ def get_genai_message_attributes(
         _output_messages if _output_messages is not None else _get_output_messages(attributes)
     )
 
-    # `any`-typed OTel GenAI attrs are JSON-string-encoded on spans per the GenAI semconv;
-    # span attribute values can't be nested structures.
     if input_messages:
-        genai_attributes[GenAIAttributes.GEN_AI_INPUT_MESSAGES] = safe_json_dumps(input_messages)
+        genai_attributes[GenAIAttributes.GEN_AI_INPUT_MESSAGES] = _any_value(input_messages)
     if output_messages:
-        genai_attributes[GenAIAttributes.GEN_AI_OUTPUT_MESSAGES] = safe_json_dumps(output_messages)
+        genai_attributes[GenAIAttributes.GEN_AI_OUTPUT_MESSAGES] = _any_value(output_messages)
 
     return genai_attributes
 
@@ -214,9 +217,7 @@ def get_genai_tool_attributes(
 
     tool_definitions = _get_tool_definitions(attributes)
     if tool_definitions:
-        genai_attributes[GenAIAttributes.GEN_AI_TOOL_DEFINITIONS] = safe_json_dumps(
-            tool_definitions
-        )
+        genai_attributes[GenAIAttributes.GEN_AI_TOOL_DEFINITIONS] = _any_value(tool_definitions)
 
     if _get_oi_span_kind(attributes) != OpenInferenceSpanKindValues.TOOL.value:
         return genai_attributes
@@ -252,7 +253,7 @@ def get_genai_retrieval_attributes(
 
     genai_attributes: Dict[str, AttributeValue] = {}
     if documents := _get_documents(attributes, SpanAttributes.RETRIEVAL_DOCUMENTS):
-        genai_attributes[GenAIAttributes.GEN_AI_RETRIEVAL_DOCUMENTS] = safe_json_dumps(documents)
+        genai_attributes[GenAIAttributes.GEN_AI_RETRIEVAL_DOCUMENTS] = _any_value(documents)
 
     query_text = _get_retrieval_query_text(attributes)
     if query_text is not None:
@@ -1060,7 +1061,7 @@ def _with_default_tool_type(tool_definition: Dict[str, Any]) -> Dict[str, Any]:
     return tool_definition
 
 
-def _get_tool_call_arguments(attributes: Mapping[str, AttributeValue]) -> Optional[str]:
+def _get_tool_call_arguments(attributes: Mapping[str, AttributeValue]) -> Optional[AttributeValue]:
     input_value = attributes.get(SpanAttributes.INPUT_VALUE)
     # tool_call.function.arguments holds only this call's arguments where a writer puts it on
     # the tool span (ag2, agentspec). hide_inputs does not mask it, so it is skipped once
@@ -1073,7 +1074,7 @@ def _get_tool_call_arguments(attributes: Mapping[str, AttributeValue]) -> Option
     # tool's definition for most writers, so it is read only when input.value has no object.
     input_arguments = _maybe_parse_json(input_value)
     if isinstance(input_arguments, Mapping):
-        return safe_json_dumps(input_arguments)
+        return _any_value(input_arguments)
 
     if SpanAttributes.TOOL_PARAMETERS in attributes:
         return _serialize_jsonish_attribute_value(attributes[SpanAttributes.TOOL_PARAMETERS])
@@ -1083,12 +1084,12 @@ def _get_tool_call_arguments(attributes: Mapping[str, AttributeValue]) -> Option
         prefix=f"{SpanAttributes.TOOL_PARAMETERS}.",
     )
     if flattened_tool_parameters:
-        return safe_json_dumps(flattened_tool_parameters)
+        return _any_value(flattened_tool_parameters)
 
     return None
 
 
-def _get_tool_call_result(attributes: Mapping[str, AttributeValue]) -> Optional[str]:
+def _get_tool_call_result(attributes: Mapping[str, AttributeValue]) -> Optional[AttributeValue]:
     if SpanAttributes.OUTPUT_VALUE not in attributes:
         return None
     return _serialize_jsonish_attribute_value(attributes[SpanAttributes.OUTPUT_VALUE])
@@ -1236,10 +1237,19 @@ def _maybe_parse_json(value: Any) -> Any:
         return None
     if isinstance(value, str):
         try:
-            return json.loads(value)
+            return json.loads(value, parse_int=_parse_int)
         except json.JSONDecodeError:
             return value
     return value
+
+
+def _parse_int(digits: str) -> Union[int, str]:
+    number = int(digits)
+    if _SDK_KEEPS_NESTED_VALUES and not -(2**63) <= number < 2**63:
+        # OTLP integers are 64-bit and the exporter drops an attribute holding a larger one.
+        # The OTel spec maps those to their decimal string.
+        return digits
+    return number
 
 
 def _jsonish_python_value(value: Any) -> Any:
@@ -1249,11 +1259,21 @@ def _jsonish_python_value(value: Any) -> Any:
     return parsed_value
 
 
-def _serialize_jsonish_attribute_value(value: Any) -> str:
+def _serialize_jsonish_attribute_value(value: Any) -> AttributeValue:
     parsed_value = _jsonish_python_value(value)
     if isinstance(parsed_value, str):
         return parsed_value
+    if isinstance(parsed_value, (Mapping, list)):
+        return _any_value(parsed_value)
     return safe_json_dumps(parsed_value)
+
+
+def _any_value(value: Any) -> AttributeValue:
+    """Record an object or array as a structured value, as the GenAI semconv requires.
+
+    An SDK that drops nested values gets the JSON string instead.
+    """
+    return value if _SDK_KEEPS_NESTED_VALUES else safe_json_dumps(value)
 
 
 def _as_optional_str(value: Any) -> Optional[str]:

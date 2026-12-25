@@ -5,6 +5,9 @@ makes an instrumentation also emit OTel [GenAI](https://opentelemetry.io/docs/sp
 attributes, derived at span end from the span's OpenInference attributes.
 
 - Existing `gen_ai.*` attributes MUST NOT be overwritten.
+- Messages, tool definitions, retrieval documents and tool call arguments are recorded as structured values, as the
+  GenAI conventions require. Python records them as JSON strings on `opentelemetry-sdk` before 1.45, which drops
+  structured values. JavaScript records them as JSON strings.
 - Derivation runs after [data masking](./data-masking.md), so hidden content stays hidden.
 - The mapping is defined by the Python reference,
   [`_genai_conversion.py`](https://github.com/Arize-ai/openinference/blob/main/python/openinference-instrumentation/src/openinference/instrumentation/_genai_conversion.py).

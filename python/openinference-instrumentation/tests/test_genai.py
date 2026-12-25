@@ -4,6 +4,7 @@ from typing import Any, Dict, Mapping
 
 import pytest
 from jsonschema import Draft202012Validator
+from opentelemetry.attributes import BoundedAttributes
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 from opentelemetry.trace import TracerProvider
 
@@ -11,6 +12,7 @@ from openinference.instrumentation import (
     REDACTED_VALUE,
     OITracer,
     TraceConfig,
+    _genai_conversion,
     get_embedding_attributes,
     get_llm_attributes,
     get_retriever_attributes,
@@ -55,8 +57,9 @@ _GENAI_PLAN_OPERATION = "plan"
 
 def _load_json_attribute(attributes: Mapping[str, Any], key: str) -> Any:
     value = attributes[key]
-    assert isinstance(value, str)
-    parsed = json.loads(value)
+    assert isinstance(value, str) is not _genai_conversion._SDK_KEEPS_NESTED_VALUES
+    # The SDK stores arrays as tuples, so a structured value is normalized through JSON.
+    parsed = json.loads(value if isinstance(value, str) else json.dumps(value))
     if validator := _GENAI_SCHEMA_VALIDATORS.get(key):
         errors = sorted(validator.iter_errors(parsed), key=lambda e: list(e.absolute_path))
         assert not errors, f"{key} does not conform to OTel GenAI semconv schema:\n" + "\n".join(
@@ -476,7 +479,7 @@ def test_oi_tracer_tool_decorator_exports_call_arguments_not_the_schema(
     get_weather("Denver")
 
     attributes = dict(in_memory_span_exporter.get_finished_spans()[0].attributes or {})
-    assert json.loads(str(attributes[GenAIAttributes.GEN_AI_TOOL_CALL_ARGUMENTS])) == {
+    assert _load_json_attribute(attributes, GenAIAttributes.GEN_AI_TOOL_CALL_ARGUMENTS) == {
         "city": "Denver"
     }
     assert "properties" in json.loads(str(attributes[SpanAttributes.TOOL_PARAMETERS]))
@@ -589,6 +592,77 @@ def test_get_genai_attributes_maps_retrieval_attributes() -> None:
             "score": 0.9,
         }
     ]
+
+
+def test_sdk_keeps_nested_values_matches_the_installed_sdk() -> None:
+    attributes = BoundedAttributes(attributes={"nested": [{"key": "value"}]})
+    assert ("nested" in attributes) is _genai_conversion._SDK_KEEPS_NESTED_VALUES
+
+
+@pytest.mark.parametrize("sdk_keeps_nested_values", [True, False])
+def test_genai_content_is_structured_unless_the_sdk_drops_nested_values(
+    monkeypatch: pytest.MonkeyPatch,
+    sdk_keeps_nested_values: bool,
+) -> None:
+    monkeypatch.setattr(_genai_conversion, "_SDK_KEEPS_NESTED_VALUES", sdk_keeps_nested_values)
+    genai_attributes = {
+        **get_genai_attributes(
+            {
+                SpanAttributes.OPENINFERENCE_SPAN_KIND: OpenInferenceSpanKindValues.LLM.value,
+                **get_llm_attributes(
+                    input_messages=[{"role": "user", "content": "hello"}],
+                    output_messages=[{"role": "assistant", "content": "hi"}],
+                    tools=[{"json_schema": {"name": "get_weather"}}],
+                ),
+            }
+        ),
+        **get_genai_attributes(
+            {
+                SpanAttributes.OPENINFERENCE_SPAN_KIND: OpenInferenceSpanKindValues.RETRIEVER.value,
+                **get_retriever_attributes(documents=[{"id": "doc-1", "score": 0.9}]),
+            }
+        ),
+        **get_genai_attributes(
+            {
+                SpanAttributes.OPENINFERENCE_SPAN_KIND: OpenInferenceSpanKindValues.TOOL.value,
+                SpanAttributes.TOOL_PARAMETERS: '{"city": "Denver"}',
+                SpanAttributes.OUTPUT_VALUE: '[{"forecast": "sunny"}]',
+            }
+        ),
+    }
+    expected: Dict[str, Any] = {
+        GenAIAttributes.GEN_AI_INPUT_MESSAGES: [
+            {"role": "user", "parts": [{"type": "text", "content": "hello"}]}
+        ],
+        GenAIAttributes.GEN_AI_OUTPUT_MESSAGES: [
+            {"role": "assistant", "parts": [{"type": "text", "content": "hi"}]}
+        ],
+        GenAIAttributes.GEN_AI_TOOL_DEFINITIONS: [{"name": "get_weather", "type": "function"}],
+        GenAIAttributes.GEN_AI_RETRIEVAL_DOCUMENTS: [{"id": "doc-1", "score": 0.9}],
+        GenAIAttributes.GEN_AI_TOOL_CALL_ARGUMENTS: {"city": "Denver"},
+        GenAIAttributes.GEN_AI_TOOL_CALL_RESULT: [{"forecast": "sunny"}],
+    }
+    for key, value in expected.items():
+        assert genai_attributes[key] == (value if sdk_keeps_nested_values else json.dumps(value))
+
+
+@pytest.mark.parametrize(
+    ("sdk_keeps_nested_values", "expected"),
+    [(True, {"wei": "1000000000000000000000"}), (False, '{"wei": 1000000000000000000000}')],
+)
+def test_genai_content_keeps_integers_wider_than_64_bits(
+    monkeypatch: pytest.MonkeyPatch,
+    sdk_keeps_nested_values: bool,
+    expected: Any,
+) -> None:
+    monkeypatch.setattr(_genai_conversion, "_SDK_KEEPS_NESTED_VALUES", sdk_keeps_nested_values)
+    genai_attributes = get_genai_attributes(
+        {
+            SpanAttributes.OPENINFERENCE_SPAN_KIND: OpenInferenceSpanKindValues.TOOL.value,
+            SpanAttributes.TOOL_PARAMETERS: '{"wei": 1000000000000000000000}',
+        }
+    )
+    assert genai_attributes[GenAIAttributes.GEN_AI_TOOL_CALL_ARGUMENTS] == expected
 
 
 def test_get_genai_attributes_maps_embedding_attributes() -> None:
