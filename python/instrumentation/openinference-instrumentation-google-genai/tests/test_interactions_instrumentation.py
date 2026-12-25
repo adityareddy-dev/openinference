@@ -10,6 +10,7 @@ from google import genai
 from httpx2 import Response
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+from opentelemetry.semconv.attributes.server_attributes import SERVER_ADDRESS, SERVER_PORT
 from opentelemetry.trace import StatusCode
 
 from openinference.instrumentation import safe_json_dumps
@@ -79,6 +80,8 @@ def test_generate_interactions_simple_message(
         f"{LLM_OUTPUT_MESSAGES}.0.{MESSAGE_CONTENTS}.0.{MESSAGE_CONTENT_TYPE}": "reasoning",
         f"{LLM_OUTPUT_MESSAGES}.0.{MESSAGE_CONTENTS}.1.{MESSAGE_CONTENT_TYPE}": "text",
         OPENINFERENCE_SPAN_KIND: "LLM",
+        SERVER_ADDRESS: "generativelanguage.googleapis.com",
+        SERVER_PORT: 443,
         LLM_TOKEN_COUNT_TOTAL: usage_metadata.total_tokens,
         LLM_TOKEN_COUNT_PROMPT: usage_metadata.total_input_tokens,
         LLM_TOKEN_COUNT_COMPLETION: usage_metadata.total_thought_tokens
@@ -167,6 +170,8 @@ def test_generate_interactions_multi_model_messages(
         f"{LLM_OUTPUT_MESSAGES}.0.{MESSAGE_CONTENTS}.0.{MESSAGE_CONTENT_TYPE}": "reasoning",
         f"{LLM_OUTPUT_MESSAGES}.0.{MESSAGE_CONTENTS}.1.{MESSAGE_CONTENT_TYPE}": "text",
         OPENINFERENCE_SPAN_KIND: "LLM",
+        SERVER_ADDRESS: "generativelanguage.googleapis.com",
+        SERVER_PORT: 443,
         LLM_TOKEN_COUNT_TOTAL: usage_metadata.total_tokens,
         LLM_TOKEN_COUNT_PROMPT: usage_metadata.total_input_tokens,
         LLM_TOKEN_COUNT_COMPLETION: usage_metadata.total_thought_tokens
@@ -252,6 +257,8 @@ async def test_generate_interactions_async(
         f"{LLM_OUTPUT_MESSAGES}.0.{MESSAGE_CONTENTS}.0.{MESSAGE_CONTENT_TYPE}": "reasoning",
         f"{LLM_OUTPUT_MESSAGES}.0.{MESSAGE_CONTENTS}.1.{MESSAGE_CONTENT_TYPE}": "text",
         OPENINFERENCE_SPAN_KIND: "LLM",
+        SERVER_ADDRESS: "generativelanguage.googleapis.com",
+        SERVER_PORT: 443,
         LLM_TOKEN_COUNT_TOTAL: usage_metadata.total_tokens,
         LLM_TOKEN_COUNT_PROMPT: usage_metadata.total_input_tokens,
         LLM_TOKEN_COUNT_COMPLETION: usage_metadata.total_thought_tokens
@@ -349,6 +356,8 @@ def test_interactions_with_thinking_stream(
     assert attributes.pop(LLM_MODEL_NAME) == model_name
     assert attributes.pop(LLM_INVOCATION_PARAMETERS) == safe_json_dumps(generation_config)
     assert attributes.pop(LLM_PROVIDER) == "google"
+    assert attributes.pop(SERVER_ADDRESS) == "generativelanguage.googleapis.com"
+    assert attributes.pop(SERVER_PORT) == 443
     assert attributes.pop(OPENINFERENCE_SPAN_KIND) == "LLM"
     assert attributes.pop(INPUT_VALUE) == input_message
     assert attributes.pop(INPUT_MIME_TYPE) == "text/plain"
@@ -388,6 +397,8 @@ def test_agent_stream(
         INPUT_VALUE: input_message,
         OUTPUT_MIME_TYPE: "text/plain",
         OPENINFERENCE_SPAN_KIND: "AGENT",
+        SERVER_ADDRESS: "generativelanguage.googleapis.com",
+        SERVER_PORT: 443,
     }
     for key, expected_value in expected_attributes.items():
         assert attributes.pop(key) == expected_value, (

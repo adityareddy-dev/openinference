@@ -6,9 +6,11 @@ from enum import Enum
 from inspect import Parameter, Signature, signature
 from itertools import chain
 from typing import Any, Callable, Iterable, Iterator, List, Mapping
+from urllib.parse import urlsplit
 
 import opentelemetry.context as context_api
 from opentelemetry import trace as trace_api
+from opentelemetry.semconv.attributes.server_attributes import SERVER_ADDRESS, SERVER_PORT
 from opentelemetry.trace import INVALID_SPAN
 from opentelemetry.util.types import AttributeValue
 
@@ -40,7 +42,11 @@ from openinference.instrumentation.google_genai._response_attributes_extractor i
     _ResponseAttributesExtractor,
 )
 from openinference.instrumentation.google_genai._stream import _AsyncStream, _SyncStream
-from openinference.instrumentation.google_genai._utils import _finish_tracing
+from openinference.instrumentation.google_genai._utils import (
+    _finish_tracing,
+    _stop_on_exception_for_iter,
+    get_attribute,
+)
 from openinference.instrumentation.google_genai._with_span import _WithSpan
 from openinference.instrumentation.google_genai.interactions_attributes import (
     get_attributes_from_get_request,
@@ -188,6 +194,41 @@ def _parse_args(
     return request_data
 
 
+_DEFAULT_PORTS = {"http": 80, "https": 443}
+
+
+def _get_base_url(instance: Any, request_parameters: Mapping[str, Any]) -> Any:
+    # A call can override the client's base URL through the `http_options` in its config, which
+    # the SDK also accepts as a dict with camelCase keys.
+    config = request_parameters.get("config")
+    http_options = get_attribute(config, "http_options") or get_attribute(config, "httpOptions")
+    base_url = get_attribute(http_options, "base_url") or get_attribute(http_options, "baseUrl")
+    if base_url:
+        return base_url
+    if sdk_configuration := getattr(instance, "sdk_configuration", None):
+        return sdk_configuration.server_url  # interactions and decisions
+    if api_client := getattr(instance, "_api_client", None):
+        return api_client._http_options.base_url  # models and caches
+    return instance._client.base_url  # interactions in older 2.x versions
+
+
+@_stop_on_exception_for_iter
+def _get_server_address(
+    instance: Any,
+    request_parameters: Mapping[str, Any],
+) -> Iterator[tuple[str, AttributeValue]]:
+    """
+    The host and port of the base URL that the call goes to. The path is not recorded, since it
+    can carry tenant identifiers.
+    """
+    url = urlsplit(str(_get_base_url(instance, request_parameters)))
+    if not (host := url.hostname):
+        return
+    yield SERVER_ADDRESS, host
+    if port := url.port or _DEFAULT_PORTS.get(url.scheme):
+        yield SERVER_PORT, port
+
+
 def _is_streaming_request(request_parameters: Mapping[str, Any]) -> bool:
     return request_parameters.get("stream") is True
 
@@ -220,6 +261,7 @@ class _SyncEmbedContentWrapper(_WithTracer):
             span_name=span_name,
             attributes=chain(
                 get_attributes_from_context(),
+                _get_server_address(instance, request_parameters),
                 self._request_extractor.get_attributes_from_request(request_parameters),
             ),
         ) as span:
@@ -279,6 +321,7 @@ class _AsyncEmbedContentWrapper(_WithTracer):
             span_name=span_name,
             attributes=chain(
                 get_attributes_from_context(),
+                _get_server_address(instance, request_parameters),
                 self._request_extractor.get_attributes_from_request(request_parameters),
             ),
         ) as span:
@@ -337,6 +380,7 @@ class _SyncGenerateContent(_WithTracer):
             span_name=span_name,
             attributes=chain(
                 get_attributes_from_context(),
+                _get_server_address(instance, request_parameters),
                 self._request_extractor.get_attributes_from_request(request_parameters),
             ),
         ) as span:
@@ -388,6 +432,7 @@ class _SyncCreateInteractionWrapper(_WithTracer):
             span_name=span_name,
             attributes=chain(
                 get_attributes_from_context(),
+                _get_server_address(instance, request_parameters),
                 get_attributes_from_request(request_parameters, config),
             ),
         ) as span:
@@ -432,6 +477,7 @@ class _SyncGetInteractionWrapper(_WithTracer):
             span_name=span_name,
             attributes=chain(
                 get_attributes_from_context(),
+                _get_server_address(instance, request_parameters),
                 get_attributes_from_get_request(request_parameters),
             ),
         ) as span:
@@ -484,6 +530,7 @@ class _SyncGenerateContentStream(_WithTracer):
             span_name=span_name,
             attributes=chain(
                 get_attributes_from_context(),
+                _get_server_address(instance, request_parameters),
                 self._request_extractor.get_attributes_from_request(request_parameters),
             ),
         ) as span:
@@ -542,6 +589,7 @@ class _AsyncGenerateContentWrapper(_WithTracer):
             span_name=span_name,
             attributes=chain(
                 get_attributes_from_context(),
+                _get_server_address(instance, request_parameters),
                 self._request_extractor.get_attributes_from_request(request_parameters),
             ),
         ) as span:
@@ -600,6 +648,7 @@ class _AsyncGenerateContentStream(_WithTracer):
             span_name=span_name,
             attributes=chain(
                 get_attributes_from_context(),
+                _get_server_address(instance, request_parameters),
                 self._request_extractor.get_attributes_from_request(request_parameters),
             ),
         ) as span:
@@ -651,6 +700,7 @@ class _AsyncCreateInteractionWrapper(_WithTracer):
             span_name=span_name,
             attributes=chain(
                 get_attributes_from_context(),
+                _get_server_address(instance, request_parameters),
                 get_attributes_from_request(request_parameters, config),
             ),
         ) as span:
@@ -695,6 +745,7 @@ class _AsyncGetInteractionWrapper(_WithTracer):
             span_name=span_name,
             attributes=chain(
                 get_attributes_from_context(),
+                _get_server_address(instance, request_parameters),
                 get_attributes_from_get_request(request_parameters),
             ),
         ) as span:
@@ -741,6 +792,7 @@ class _SyncCreateCachesWrapper(_WithTracer):
             span_name=span_name,
             attributes=chain(
                 get_attributes_from_context(),
+                _get_server_address(instance, request_parameters),
                 cache_attributes.get_attributes_from_request(request_parameters, config),
             ),
         ) as span:
@@ -781,6 +833,7 @@ class _AsyncCreateCachesWrapper(_WithTracer):
             span_name=span_name,
             attributes=chain(
                 get_attributes_from_context(),
+                _get_server_address(instance, request_parameters),
                 cache_attributes.get_attributes_from_request(request_parameters, config),
             ),
         ) as span:
@@ -821,6 +874,7 @@ class _SyncCreateDecisionWrapper(_WithTracer):
             span_name=span_name,
             attributes=chain(
                 get_attributes_from_context(),
+                _get_server_address(instance, request_parameters),
                 get_decision_request_attributes(request_parameters, self._config).items(),
             ),
         ) as span:
@@ -861,6 +915,7 @@ class _AsyncCreateDecisionWrapper(_WithTracer):
             span_name=span_name,
             attributes=chain(
                 get_attributes_from_context(),
+                _get_server_address(instance, request_parameters),
                 get_decision_request_attributes(request_parameters, self._config).items(),
             ),
         ) as span:

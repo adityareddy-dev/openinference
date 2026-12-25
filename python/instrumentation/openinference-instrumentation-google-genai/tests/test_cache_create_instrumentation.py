@@ -6,6 +6,7 @@ import pytest
 from google import genai
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+from opentelemetry.semconv.attributes.server_attributes import SERVER_ADDRESS, SERVER_PORT
 
 from openinference.semconv.trace import SpanAttributes
 
@@ -66,6 +67,8 @@ def test_create_cache(
         INPUT_MIME_TYPE: "application/json",
         OUTPUT_MIME_TYPE: "application/json",
         OPENINFERENCE_SPAN_KIND: "CHAIN",
+        SERVER_ADDRESS: "generativelanguage.googleapis.com",
+        SERVER_PORT: 443,
         LLM_TOKEN_COUNT_TOTAL: 1090,
     }
     for key, expected_value in expected_attributes.items():
@@ -125,6 +128,8 @@ async def test_create_cache_async(
         INPUT_MIME_TYPE: "application/json",
         OUTPUT_MIME_TYPE: "application/json",
         OPENINFERENCE_SPAN_KIND: "CHAIN",
+        SERVER_ADDRESS: "generativelanguage.googleapis.com",
+        SERVER_PORT: 443,
         LLM_TOKEN_COUNT_TOTAL: 1090,
     }
     for key, expected_value in expected_attributes.items():

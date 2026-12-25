@@ -27,6 +27,7 @@ from httpx2 import Response
 from opentelemetry import trace as trace_api
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+from opentelemetry.semconv.attributes.server_attributes import SERVER_ADDRESS, SERVER_PORT
 from opentelemetry.trace import StatusCode
 from pydantic import BaseModel
 
@@ -2137,6 +2138,8 @@ def test_generate_content_with_automatic_tool_calling(
             function_call_part.thought_signature
         ).decode(),
         SpanAttributes.OPENINFERENCE_SPAN_KIND: "LLM",
+        SERVER_ADDRESS: "generativelanguage.googleapis.com",
+        SERVER_PORT: 443,
     }
 
     # Tool calls must never be emitted without an output message prefix
