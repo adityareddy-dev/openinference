@@ -18,7 +18,6 @@ from openinference.instrumentation import (
     TraceConfig,
     get_input_attributes,
     get_llm_attributes,
-    get_llm_model_name_attributes,
     get_llm_output_message_attributes,
     get_llm_token_count_attributes,
     get_metadata_attributes,
@@ -323,6 +322,7 @@ def get_attributes_from_request_object(
     return {
         **get_llm_attributes(
             provider=OpenInferenceLLMProviderValues.GOOGLE.value,
+            request_model_name=request_parameters.get("model"),
             input_messages=input_messages,
             tools=get_tools(request_parameters),
             invocation_parameters=invocation_parameters,
@@ -378,9 +378,11 @@ def get_attributes_from_response(
     steps = get_attribute(response, "steps")
     output_messages = get_output_messages(steps)
     return {
-        **get_llm_attributes(provider=OpenInferenceLLMProviderValues.GOOGLE.value),
+        **get_llm_attributes(
+            provider=OpenInferenceLLMProviderValues.GOOGLE.value,
+            response_model_name=get_attribute(response, "model"),
+        ),
         **get_span_kind_attributes("llm"),
-        **get_llm_model_name_attributes(get_attribute(response, "model")),
         **get_output_attributes(safe_json_dumps(steps)),
         **get_llm_output_message_attributes(output_messages),
         **_get_reasoning_signature_attributes(output_messages),

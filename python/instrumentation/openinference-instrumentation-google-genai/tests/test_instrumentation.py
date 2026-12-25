@@ -2119,6 +2119,8 @@ def test_generate_content_with_automatic_tool_calling(
         SpanAttributes.OUTPUT_MIME_TYPE: "application/json",
         SpanAttributes.INPUT_MIME_TYPE: "application/json",
         SpanAttributes.LLM_MODEL_NAME: "gemini-3.6-flash",
+        SpanAttributes.LLM_REQUEST_MODEL_NAME: "gemini-3.6-flash",
+        SpanAttributes.LLM_RESPONSE_MODEL_NAME: "gemini-3.6-flash",
         SpanAttributes.LLM_FINISH_REASON: "STOP",
         f"{output_message}.{MessageAttributes.MESSAGE_ROLE}": "model",
         f"{output_content}.{MessageContentAttributes.MESSAGE_CONTENT_TYPE}": "text",

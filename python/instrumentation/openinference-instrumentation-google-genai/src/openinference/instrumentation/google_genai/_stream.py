@@ -282,6 +282,7 @@ class _ResponseExtractor:
 
         if model_version := result.get("model_version"):
             yield SpanAttributes.LLM_MODEL_NAME, model_version
+            yield SpanAttributes.LLM_RESPONSE_MODEL_NAME, model_version
         if usage_metadata := result.get("usage_metadata"):
             from google.genai import types
 

@@ -54,6 +54,7 @@ class _RequestAttributesExtractor:
         if model := request_parameters.get("model"):
             if isinstance(model, str):
                 yield SpanAttributes.LLM_MODEL_NAME, model
+                yield SpanAttributes.LLM_REQUEST_MODEL_NAME, model
         # input_value, tools, and invocation_parameters are extracted via
         # ContextVar in the wrappers after the SDK call transforms them.
 

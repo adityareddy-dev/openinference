@@ -98,6 +98,7 @@ class _ResponseAttributesExtractor:
         # https://github.com/googleapis/python-genai/blob/e9e84aa38726e7b65796812684d9609461416b11/google/genai/types.py#L2981  # noqa: E501
         if model_version := getattr(response, "model_version", None):
             yield SpanAttributes.LLM_MODEL_NAME, model_version
+            yield SpanAttributes.LLM_RESPONSE_MODEL_NAME, model_version
         if usage_metadata := getattr(response, "usage_metadata", None):
             yield from self._get_attributes_from_generate_content_usage(usage_metadata)
 
