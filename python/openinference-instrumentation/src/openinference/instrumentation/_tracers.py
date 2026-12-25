@@ -57,6 +57,7 @@ from ._attributes import (
     get_tool_attributes,
 )
 from ._capture import _capture_span_context
+from ._genai_conversion import is_genai_client_span
 from ._spans import OpenInferenceSpan
 from .config import (
     TraceConfig,
@@ -122,7 +123,7 @@ class OITracer(wrapt.ObjectProxy):  # type: ignore[misc,name-defined,type-arg,un
         self,
         name: str,
         context: Optional[Context] = None,
-        kind: SpanKind = SpanKind.INTERNAL,
+        kind: Optional[SpanKind] = None,
         attributes: Attributes = None,
         links: Optional["Sequence[Link]"] = (),
         start_time: Optional[int] = None,
@@ -155,7 +156,7 @@ class OITracer(wrapt.ObjectProxy):  # type: ignore[misc,name-defined,type-arg,un
         self,
         name: str,
         context: Optional[Context] = None,
-        kind: SpanKind = SpanKind.INTERNAL,
+        kind: Optional[SpanKind] = None,
         attributes: Attributes = None,
         links: Optional["Sequence[Link]"] = (),
         start_time: Optional[int] = None,
@@ -188,6 +189,10 @@ class OITracer(wrapt.ObjectProxy):  # type: ignore[misc,name-defined,type-arg,un
         if get_value(_SUPPRESS_INSTRUMENTATION_KEY):
             otel_span = INVALID_SPAN
         else:
+            if kind is None:
+                kind = SpanKind.INTERNAL
+                if config.genai_semconv_only and is_genai_client_span(combined_attributes):
+                    kind = SpanKind.CLIENT
             tracer = cast(Tracer, self.__wrapped__)
             otel_span = tracer.__class__.start_span(
                 self,  # type: ignore[arg-type,unused-ignore]

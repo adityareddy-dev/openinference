@@ -5,7 +5,7 @@ from typing import Any, Dict, Mapping
 import pytest
 from jsonschema import Draft202012Validator
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
-from opentelemetry.trace import TracerProvider
+from opentelemetry.trace import SpanKind, TracerProvider
 
 from openinference.instrumentation import (
     REDACTED_VALUE,
@@ -1051,6 +1051,73 @@ def test_genai_semconv_only_exports_genai_in_place_of_openinference_attributes(
     assert attributes.pop("http.request.method") == "POST"
     assert attributes.pop("user.email") == "a@example.com"
     assert not attributes
+
+
+@pytest.mark.parametrize(
+    ("openinference_span_kind", "expected_kind"),
+    [
+        ("llm", SpanKind.CLIENT),
+        ("embedding", SpanKind.CLIENT),
+        ("agent", SpanKind.INTERNAL),
+        ("chain", SpanKind.INTERNAL),
+        ("reranker", SpanKind.INTERNAL),
+        ("retriever", SpanKind.INTERNAL),
+        ("tool", SpanKind.INTERNAL),
+    ],
+)
+def test_genai_semconv_only_starts_spans_with_the_genai_span_kind(
+    openinference_span_kind: Any,
+    expected_kind: SpanKind,
+    tracer_provider: TracerProvider,
+    in_memory_span_exporter: InMemorySpanExporter,
+) -> None:
+    for config in (
+        TraceConfig(genai_semconv_only=True),
+        TraceConfig(enable_genai_semconv=True),
+        TraceConfig(),
+    ):
+        tracer = OITracer(tracer_provider.get_tracer(__name__), config)
+        tracer.start_span("span", openinference_span_kind=openinference_span_kind).end()
+        with tracer.start_as_current_span("span", openinference_span_kind=openinference_span_kind):
+            pass
+
+    kinds = [span.kind for span in in_memory_span_exporter.get_finished_spans()]
+    assert kinds == [expected_kind] * 2 + [SpanKind.INTERNAL] * 4
+
+
+def test_genai_semconv_only_sets_the_span_kind_before_the_operation_is_known(
+    tracer_provider: TracerProvider,
+    in_memory_span_exporter: InMemorySpanExporter,
+) -> None:
+    tracer = OITracer(
+        tracer_provider.get_tracer(__name__),
+        TraceConfig(genai_semconv_only=True),
+    )
+
+    with tracer.start_as_current_span("llm-span", openinference_span_kind="llm") as span:
+        span.set_attribute(f"{SpanAttributes.LLM_PROMPTS}.0.prompt.text", "hello")
+
+    finished_span = in_memory_span_exporter.get_finished_spans()[0]
+    assert (finished_span.attributes or {})[GenAIAttributes.GEN_AI_OPERATION_NAME] == (
+        GenAIOperationNameValues.TEXT_COMPLETION.value
+    )
+    assert finished_span.kind is SpanKind.CLIENT
+
+
+def test_genai_semconv_only_keeps_a_span_kind_the_caller_passes(
+    tracer_provider: TracerProvider,
+    in_memory_span_exporter: InMemorySpanExporter,
+) -> None:
+    tracer = OITracer(
+        tracer_provider.get_tracer(__name__),
+        TraceConfig(genai_semconv_only=True),
+    )
+
+    for kind in SpanKind:
+        tracer.start_span("local-model", kind=kind, openinference_span_kind="llm").end()
+
+    kinds = [span.kind for span in in_memory_span_exporter.get_finished_spans()]
+    assert kinds == list(SpanKind)
 
 
 def test_genai_semconv_only_keeps_user_defined_genai_attributes(

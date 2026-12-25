@@ -281,6 +281,19 @@ def _get_oi_span_kind(attributes: Mapping[str, AttributeValue]) -> Optional[str]
     return None
 
 
+def is_genai_client_span(attributes: Mapping[str, AttributeValue]) -> bool:
+    """Whether GenAI semconv gives a span that starts with these attributes the CLIENT kind.
+
+    A span's kind is fixed when it starts, before its operation is known: an LLM span only turns
+    out to be "chat" or "text_completion" when it ends. The OpenInference span kind is enough,
+    because every model and embedding call is a CLIENT span.
+    """
+    return _get_oi_span_kind(attributes) in (
+        OpenInferenceSpanKindValues.LLM.value,
+        OpenInferenceSpanKindValues.EMBEDDING.value,
+    )
+
+
 def _get_genai_operation_name(attributes: Mapping[str, AttributeValue]) -> Optional[str]:
     """Resolve gen_ai.operation.name for the dual-written GenAI span.
 

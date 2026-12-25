@@ -25,6 +25,9 @@ OpenInference attributes are removed, so the exported span carries `gen_ai.*` pl
   `llm.prompt_template.*` and the reranker attributes. `session.id` survives as `gen_ai.conversation.id`.
 - The OpenInference attributes are still set while the span is open, so a span over `OTEL_SPAN_ATTRIBUTE_COUNT_LIMIT`
   still evicts its oldest attributes before the derivation reads them.
+- A span started without an OpenTelemetry `SpanKind` is a `CLIENT` span if its OpenInference span kind is `LLM` or
+  `EMBEDDING`, as in the GenAI conventions, and an `INTERNAL` span otherwise. A kind can't change after the span starts,
+  so this only applies when the OpenInference span kind is among the attributes the span starts with.
 - It applies to spans created through `OITracer`. Span-processor-based integrations are not affected.
 
 ## Status
