@@ -33,9 +33,11 @@ from typing import (
     Union,
     cast,
 )
+from urllib.parse import urlsplit
 
 from opentelemetry import context as context_api
 from opentelemetry.context import _SUPPRESS_INSTRUMENTATION_KEY
+from opentelemetry.semconv.attributes.server_attributes import SERVER_ADDRESS, SERVER_PORT
 from opentelemetry.trace import (
     Span,
     Status,
@@ -315,6 +317,30 @@ def _detect_llm_system(instance: Any) -> Optional[str]:
     return None
 
 
+_DEFAULT_PORTS = {"http": 80, "https": 443}
+
+
+def _get_server_address(instance: Any) -> Iterator[Tuple[str, AttributeValue]]:
+    """The host and port that an OpenAI or Anthropic class sends its requests to. The path of the
+    base URL is not recorded, since it can carry tenant identifiers."""
+    if getattr(instance, "reuse_client", True):
+        clients = [getattr(instance, name, None) for name in ("_client", "_aclient")]
+        base_urls = [getattr(client, "base_url", None) for client in clients]
+    else:
+        # Every call makes a client of its own, and the ones that the instance holds are not used.
+        base_urls = [getattr(instance, "api_base", None)]
+    urls = [urlsplit(str(base_url)) for base_url in base_urls if base_url]
+    servers = {(url.hostname, url.port or _DEFAULT_PORTS.get(url.scheme)) for url in urls}
+    if len(servers) != 1:
+        # There is no client, or the sync and the async client use different servers.
+        return
+    ((host, port),) = servers
+    if host:
+        yield SERVER_ADDRESS, host
+        if port:
+            yield SERVER_PORT, port
+
+
 class _StreamingStatus(Enum):
     FINISHED = auto()
     IN_PROGRESS = auto()
@@ -513,6 +539,15 @@ class _Span(BaseSpan):
             self[TOOL_PARAMETERS] = metadata.fn_schema_str
         except BaseException:
             pass
+
+    def process_server_address(self, instance: Any) -> None:
+        """Called when the method is over, since the clients are created during the first call."""
+        if not isinstance(instance, (BaseLLM, MultiModalLLM, BaseEmbedding)):
+            return
+        try:
+            self._attributes.update(_get_server_address(instance))
+        except Exception:
+            logger.exception("Failed to get the server address")
 
     def process_event(self, event: BaseEvent) -> None:
         self._process_event(event)
@@ -1108,6 +1143,7 @@ class _SpanHandler(BaseSpanHandler[_Span], extra="allow"):
             span = self.open_spans.get(id_)
         if span:
             span.detach_context()
+            span.process_server_address(instance)
             if isinstance(instance, BaseSynthesizer) and isinstance(
                 result, (Generator, AsyncGenerator)
             ):
@@ -1174,6 +1210,7 @@ class _SpanHandler(BaseSpanHandler[_Span], extra="allow"):
             span = self.open_spans.get(id_)
         if span:
             span.detach_context()
+            span.process_server_address(instance)
             if err and isinstance(err, WorkflowDone):
                 span.end()
                 return span

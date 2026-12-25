@@ -37,6 +37,7 @@ from opentelemetry.sdk import trace as trace_sdk
 from opentelemetry.sdk.trace import ReadableSpan
 from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+from opentelemetry.semconv.attributes.server_attributes import SERVER_ADDRESS, SERVER_PORT
 from respx import MockRouter
 from tenacity import wait_none
 
@@ -331,6 +332,8 @@ def test_handler_basic_retrieval(
         assert llm_attributes.pop(LLM_INVOCATION_PARAMETERS, None) is not None
         assert llm_attributes.pop(LLM_PROVIDER, None) == "openai"
         assert llm_attributes.pop(LLM_SYSTEM, None) == "openai"
+        assert llm_attributes.pop(SERVER_ADDRESS, None) == "api.openai.com"
+        assert llm_attributes.pop(SERVER_PORT, None) == 443
         assert llm_attributes.pop(LLM_PROMPT_TEMPLATE, None) is not None
         template_variables = json.loads(
             cast(str, llm_attributes.pop(f"{LLM_PROMPT_TEMPLATE_VARIABLES}", None))
@@ -373,6 +376,8 @@ def test_handler_basic_retrieval(
         assert openai_attributes.pop(LLM_INVOCATION_PARAMETERS, None) is not None
         assert openai_attributes.pop(LLM_PROVIDER, None) == "openai"
         assert openai_attributes.pop(LLM_SYSTEM, None) == "openai"
+        assert openai_attributes.pop(SERVER_ADDRESS, None) == "api.openai.com"
+        assert openai_attributes.pop(SERVER_PORT, None) == 443
         assert openai_attributes.pop(f"{LLM_INPUT_MESSAGES}.0.{MESSAGE_ROLE}", None) == "system"
         assert openai_attributes.pop(f"{LLM_INPUT_MESSAGES}.0.{MESSAGE_CONTENT}", None) is not None
         assert openai_attributes.pop(f"{LLM_INPUT_MESSAGES}.1.{MESSAGE_ROLE}", None) == "user"
