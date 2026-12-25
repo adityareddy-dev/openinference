@@ -1,5 +1,7 @@
 import json
+import logging
 import sys
+from contextlib import contextmanager
 from enum import Enum
 from inspect import signature
 from os import getenv
@@ -17,6 +19,7 @@ from typing import (
 
 from opentelemetry import context as context_api
 from opentelemetry import trace as trace_api
+from opentelemetry.semconv.attributes.server_attributes import SERVER_ADDRESS, SERVER_PORT
 from opentelemetry.util.types import AttributeValue
 
 from agno.models.base import Model
@@ -36,6 +39,11 @@ from openinference.semconv.trace import (
     ToolAttributes,
     ToolCallAttributes,
 )
+
+logger = logging.getLogger(__name__)
+logger.addHandler(logging.NullHandler())
+
+_DEFAULT_PORTS = {"http": 80, "https": 443}
 
 
 def _get_gemini_vertexai_mode(model: Model) -> Optional[bool]:
@@ -460,6 +468,27 @@ def _stream_output_messages(output: Dict[str, Any]) -> Iterator[Tuple[str, Any]]
                     )
 
 
+@contextmanager
+def _record_server_address(span: trace_api.Span, model: Model, client_name: str) -> Iterator[None]:
+    """
+    Record the host and port of the base URL of the client that the model sends its requests with.
+    The model creates the client during its first call, so it is read when the call is over. The
+    path of the base URL is not recorded, since it can carry tenant identifiers.
+    """
+    try:
+        yield
+    finally:
+        try:
+            base_url: Any = getattr(getattr(model, client_name, None), "base_url", None)
+            host = getattr(base_url, "host", None)
+            if host and isinstance(host, str):
+                span.set_attribute(SERVER_ADDRESS, host)
+                if port := base_url.port or _DEFAULT_PORTS.get(base_url.scheme):
+                    span.set_attribute(SERVER_PORT, port)
+        except Exception:
+            logger.exception("Failed to record the server address")
+
+
 class _ModelWrapper:
     def __init__(
         self, tracer: trace_api.Tracer, activation: SpanActivation = DEFAULT_ACTIVATION
@@ -494,7 +523,10 @@ class _ModelWrapper:
                 **dict(get_attributes_from_context()),
             },
         )
-        with self._activation.use_span(span, end_on_exit=True):
+        with (
+            self._activation.use_span(span, end_on_exit=True),
+            _record_server_address(span, model, "client"),
+        ):
             span.set_attribute(LLM_MODEL_NAME, model.id)
             span.set_attribute(LLM_PROVIDER, model.provider)
             if llm_system := _get_llm_system(model):
@@ -559,7 +591,10 @@ class _ModelWrapper:
                 **dict(get_attributes_from_context()),
             },
         )
-        with self._activation.use_span(span, end_on_exit=True):
+        with (
+            self._activation.use_span(span, end_on_exit=True),
+            _record_server_address(span, model, "client"),
+        ):
             span.set_attribute(LLM_MODEL_NAME, model.id)
             span.set_attribute(LLM_PROVIDER, model.provider)
             if llm_system := _get_llm_system(model):
@@ -639,7 +674,10 @@ class _ModelWrapper:
                 **dict(get_attributes_from_context()),
             },
         )
-        with self._activation.use_span(span, end_on_exit=True):
+        with (
+            self._activation.use_span(span, end_on_exit=True),
+            _record_server_address(span, model, "async_client"),
+        ):
             span.set_attribute(LLM_MODEL_NAME, model.id)
             span.set_attribute(LLM_PROVIDER, model.provider)
             if llm_system := _get_llm_system(model):
@@ -710,7 +748,10 @@ class _ModelWrapper:
                 **dict(get_attributes_from_context()),
             },
         )
-        with self._activation.use_span(span, end_on_exit=True):
+        with (
+            self._activation.use_span(span, end_on_exit=True),
+            _record_server_address(span, model, "async_client"),
+        ):
             span.set_attribute(LLM_MODEL_NAME, model.id)
             span.set_attribute(LLM_PROVIDER, model.provider)
             if llm_system := _get_llm_system(model):

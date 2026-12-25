@@ -18,6 +18,7 @@ from opentelemetry.sdk.resources import Resource
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+from opentelemetry.semconv.attributes.server_attributes import SERVER_ADDRESS, SERVER_PORT
 from opentelemetry.util._importlib_metadata import entry_points
 
 from openinference.instrumentation import OITracer
@@ -911,6 +912,8 @@ def test_agno_openrouter_llm_cost_total(
     ]
     assert attributes.pop("llm.output_messages.0.message.role") == "assistant"
     assert attributes.pop("llm.output_messages.0.message.content") == "pong."
+    assert attributes.pop(SERVER_ADDRESS) == "openrouter.ai"
+    assert attributes.pop(SERVER_PORT) == 443
 
     assert not attributes
 
@@ -983,5 +986,7 @@ def test_agno_openrouter_llm_cost_total_stream(
     }
     assert attributes.pop("llm.output_messages.0.message.role") == "assistant"
     assert attributes.pop("llm.output_messages.0.message.content") == "pong."
+    assert attributes.pop(SERVER_ADDRESS) == "openrouter.ai"
+    assert attributes.pop(SERVER_PORT) == 443
 
     assert not attributes
